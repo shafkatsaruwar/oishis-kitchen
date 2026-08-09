@@ -1,0 +1,387 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXBuildFile section */
+		108C3B888169114DAD50D11C /* Supabase in Frameworks */ = {isa = PBXBuildFile; productRef = 4C183ECF15933D5B1E6EC56C /* Supabase */; };
+		21C6B07A401E9FF9B72BCA74 /* SupabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41FA02C16B153160DB6836F9 /* SupabaseService.swift */; };
+		4679448AFE94E3390792F5FD /* OishiAdminApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06AFEC2F334D348A4BD1D22 /* OishiAdminApp.swift */; };
+		5C1921830D879812ECDB6A44 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 72E6BA697D48453F5218D665 /* Assets.xcassets */; };
+		6C22C05B853D6629EA6CDF5F /* OrderDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */; };
+		92C8EE4763938E80901892BB /* Order.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F5173FB4F636B02F4F73E4 /* Order.swift */; };
+		A8A71464CF653B48AAB8FF91 /* OrderListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8DD62E5D30C86154E05025 /* OrderListView.swift */; };
+		B1603FE9C153BEDF7395FE70 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ABEDFD203D5959A3AF310AA /* NotificationManager.swift */; };
+		C2FADB88971D4BA38812833E /* OrderRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FDEF78CE1B53F9DFA1E485 /* OrderRowView.swift */; };
+/* End PBXBuildFile section */
+
+/* Begin PBXFileReference section */
+		01FDEF78CE1B53F9DFA1E485 /* OrderRowView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderRowView.swift; sourceTree = "<group>"; };
+		1E8DD62E5D30C86154E05025 /* OrderListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderListView.swift; sourceTree = "<group>"; };
+		4005E5344BA27D5E2732141B /* OishiAdmin.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = OishiAdmin.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		41FA02C16B153160DB6836F9 /* SupabaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseService.swift; sourceTree = "<group>"; };
+		47F5173FB4F636B02F4F73E4 /* Order.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Order.swift; sourceTree = "<group>"; };
+		72E6BA697D48453F5218D665 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
+		9630409195E7A9B8B542F1CF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
+		9ABEDFD203D5959A3AF310AA /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
+		C06AFEC2F334D348A4BD1D22 /* OishiAdminApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OishiAdminApp.swift; sourceTree = "<group>"; };
+		CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderDetailView.swift; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		C2845D198F38F04DA31D9188 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				108C3B888169114DAD50D11C /* Supabase in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		0EDD02190DE9CF417886B6DD /* OishiAdmin */ = {
+			isa = PBXGroup;
+			children = (
+				72E6BA697D48453F5218D665 /* Assets.xcassets */,
+				9630409195E7A9B8B542F1CF /* Info.plist */,
+				C06AFEC2F334D348A4BD1D22 /* OishiAdminApp.swift */,
+				4989B4F140204E89182E24FF /* Models */,
+				D970C1957B0CB1DA75581D1D /* Services */,
+				73496ABAA4D89D7FA2326E26 /* Views */,
+			);
+			path = OishiAdmin;
+			sourceTree = "<group>";
+		};
+		2C735A63D18557C2DF67AB1A = {
+			isa = PBXGroup;
+			children = (
+				0EDD02190DE9CF417886B6DD /* OishiAdmin */,
+				C29396AD1499E6C4F2582A8E /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4989B4F140204E89182E24FF /* Models */ = {
+			isa = PBXGroup;
+			children = (
+				47F5173FB4F636B02F4F73E4 /* Order.swift */,
+			);
+			path = Models;
+			sourceTree = "<group>";
+		};
+		73496ABAA4D89D7FA2326E26 /* Views */ = {
+			isa = PBXGroup;
+			children = (
+				CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */,
+				1E8DD62E5D30C86154E05025 /* OrderListView.swift */,
+				01FDEF78CE1B53F9DFA1E485 /* OrderRowView.swift */,
+			);
+			path = Views;
+			sourceTree = "<group>";
+		};
+		C29396AD1499E6C4F2582A8E /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4005E5344BA27D5E2732141B /* OishiAdmin.app */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+		D970C1957B0CB1DA75581D1D /* Services */ = {
+			isa = PBXGroup;
+			children = (
+				9ABEDFD203D5959A3AF310AA /* NotificationManager.swift */,
+				41FA02C16B153160DB6836F9 /* SupabaseService.swift */,
+			);
+			path = Services;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		9EE0840F9FFA96C2347A1404 /* OishiAdmin */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 30A5777DF150A4DD283D777C /* Build configuration list for PBXNativeTarget "OishiAdmin" */;
+			buildPhases = (
+				09AD53C0B455A733800BB7E7 /* Sources */,
+				BCF84D1E406A407EE53F15BB /* Resources */,
+				C2845D198F38F04DA31D9188 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = OishiAdmin;
+			packageProductDependencies = (
+				4C183ECF15933D5B1E6EC56C /* Supabase */,
+			);
+			productName = OishiAdmin;
+			productReference = 4005E5344BA27D5E2732141B /* OishiAdmin.app */;
+			productType = "com.apple.product-type.application";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		494C68DA5BB7E85FB359A1E1 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = YES;
+				LastUpgradeCheck = 1430;
+				TargetAttributes = {
+				};
+			};
+			buildConfigurationList = 5D07FC8416BCAA183A71471E /* Build configuration list for PBXProject "OishiAdmin" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				Base,
+				en,
+			);
+			mainGroup = 2C735A63D18557C2DF67AB1A;
+			minimizedProjectReferenceProxies = 1;
+			packageReferences = (
+				2619BC053FA630D001C98A93 /* XCRemoteSwiftPackageReference "supabase-swift" */,
+			);
+			preferredProjectObjectVersion = 77;
+			productRefGroup = C29396AD1499E6C4F2582A8E /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				9EE0840F9FFA96C2347A1404 /* OishiAdmin */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		BCF84D1E406A407EE53F15BB /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5C1921830D879812ECDB6A44 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		09AD53C0B455A733800BB7E7 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B1603FE9C153BEDF7395FE70 /* NotificationManager.swift in Sources */,
+				4679448AFE94E3390792F5FD /* OishiAdminApp.swift in Sources */,
+				92C8EE4763938E80901892BB /* Order.swift in Sources */,
+				6C22C05B853D6629EA6CDF5F /* OrderDetailView.swift in Sources */,
+				A8A71464CF653B48AAB8FF91 /* OrderListView.swift in Sources */,
+				C2FADB88971D4BA38812833E /* OrderRowView.swift in Sources */,
+				21C6B07A401E9FF9B72BCA74 /* SupabaseService.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		35A8E861756FC3839F33ED5C /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_DYNAMIC_NO_PIC = NO;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_OPTIMIZATION_LEVEL = 0;
+				GCC_PREPROCESSOR_DEFINITIONS = (
+					"$(inherited)",
+					"DEBUG=1",
+				);
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = INCLUDE_SOURCE;
+				MTL_FAST_MATH = YES;
+				ONLY_ACTIVE_ARCH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = DEBUG;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		7C069DE65F54870536FD46D9 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = OishiAdmin/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.oishiskitchen.admin;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		A73092721D95B24BD66A58D1 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ANALYZER_NONNULL = YES;
+				CLANG_ANALYZER_NUMBER_OBJECT_CONVERSION = YES_AGGRESSIVE;
+				CLANG_CXX_LANGUAGE_STANDARD = "gnu++14";
+				CLANG_CXX_LIBRARY = "libc++";
+				CLANG_ENABLE_MODULES = YES;
+				CLANG_ENABLE_OBJC_ARC = YES;
+				CLANG_ENABLE_OBJC_WEAK = YES;
+				CLANG_WARN_BLOCK_CAPTURE_AUTORELEASING = YES;
+				CLANG_WARN_BOOL_CONVERSION = YES;
+				CLANG_WARN_COMMA = YES;
+				CLANG_WARN_CONSTANT_CONVERSION = YES;
+				CLANG_WARN_DEPRECATED_OBJC_IMPLEMENTATIONS = YES;
+				CLANG_WARN_DIRECT_OBJC_ISA_USAGE = YES_ERROR;
+				CLANG_WARN_DOCUMENTATION_COMMENTS = YES;
+				CLANG_WARN_EMPTY_BODY = YES;
+				CLANG_WARN_ENUM_CONVERSION = YES;
+				CLANG_WARN_INFINITE_RECURSION = YES;
+				CLANG_WARN_INT_CONVERSION = YES;
+				CLANG_WARN_NON_LITERAL_NULL_CONVERSION = YES;
+				CLANG_WARN_OBJC_IMPLICIT_RETAIN_SELF = YES;
+				CLANG_WARN_OBJC_LITERAL_CONVERSION = YES;
+				CLANG_WARN_OBJC_ROOT_CLASS = YES_ERROR;
+				CLANG_WARN_QUOTED_INCLUDE_IN_FRAMEWORK_HEADER = YES;
+				CLANG_WARN_RANGE_LOOP_ANALYSIS = YES;
+				CLANG_WARN_STRICT_PROTOTYPES = YES;
+				CLANG_WARN_SUSPICIOUS_MOVE = YES;
+				CLANG_WARN_UNGUARDED_AVAILABILITY = YES_AGGRESSIVE;
+				CLANG_WARN_UNREACHABLE_CODE = YES;
+				CLANG_WARN__DUPLICATE_METHOD_MATCH = YES;
+				COPY_PHASE_STRIP = NO;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				ENABLE_NS_ASSERTIONS = NO;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu11;
+				GCC_NO_COMMON_BLOCKS = YES;
+				GCC_WARN_64_TO_32_BIT_CONVERSION = YES;
+				GCC_WARN_ABOUT_RETURN_TYPE = YES_ERROR;
+				GCC_WARN_UNDECLARED_SELECTOR = YES;
+				GCC_WARN_UNINITIALIZED_AUTOS = YES_AGGRESSIVE;
+				GCC_WARN_UNUSED_FUNCTION = YES;
+				GCC_WARN_UNUSED_VARIABLE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				MTL_ENABLE_DEBUG_INFO = NO;
+				MTL_FAST_MATH = YES;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_OPTIMIZATION_LEVEL = "-O";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
+		E291948092596B8CA2EFE5A9 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				CODE_SIGN_IDENTITY = "iPhone Developer";
+				CURRENT_PROJECT_VERSION = 1;
+				INFOPLIST_FILE = OishiAdmin/Info.plist;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.oishiskitchen.admin;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.9;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		30A5777DF150A4DD283D777C /* Build configuration list for PBXNativeTarget "OishiAdmin" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				7C069DE65F54870536FD46D9 /* Debug */,
+				E291948092596B8CA2EFE5A9 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+		5D07FC8416BCAA183A71471E /* Build configuration list for PBXProject "OishiAdmin" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				35A8E861756FC3839F33ED5C /* Debug */,
+				A73092721D95B24BD66A58D1 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
+/* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		2619BC053FA630D001C98A93 /* XCRemoteSwiftPackageReference "supabase-swift" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/supabase/supabase-swift";
+			requirement = {
+				kind = upToNextMajorVersion;
+				minimumVersion = 2.0.0;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4C183ECF15933D5B1E6EC56C /* Supabase */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 2619BC053FA630D001C98A93 /* XCRemoteSwiftPackageReference "supabase-swift" */;
+			productName = Supabase;
+		};
+/* End XCSwiftPackageProductDependency section */
+	};
+	rootObject = 494C68DA5BB7E85FB359A1E1 /* Project object */;
+}
