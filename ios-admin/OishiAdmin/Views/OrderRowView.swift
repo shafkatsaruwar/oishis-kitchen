@@ -19,9 +19,31 @@ struct OrderRowView: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(order.customerName)
-                        .font(.headline)
-                        .foregroundColor(.primary)
+                    HStack(spacing: 6) {
+                        Text(order.customerName)
+                            .font(.headline)
+                            .foregroundColor(.primary)
+                        if order.isVip == true {
+                            Text("⭐ VIP")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundColor(Color(red: 0.788, green: 0.659, blue: 0.298))
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color(red: 0.788, green: 0.659, blue: 0.298).opacity(0.15))
+                                .clipShape(Capsule())
+                        }
+                        if order.isTest == true {
+                            Text("🧪 TEST")
+                                .font(.caption2)
+                                .fontWeight(.bold)
+                                .foregroundColor(.white)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.gray)
+                                .clipShape(Capsule())
+                        }
+                    }
                     Text("#\(order.orderNumber)")
                         .font(.caption)
                         .foregroundColor(.secondary)
@@ -60,12 +82,13 @@ struct OrderRowView: View {
             }
         }
         .padding()
-        .background(Color(.systemBackground))
+        .background(order.isTest == true ? Color(.systemBackground).opacity(0.6) : Color(.systemBackground))
         .overlay(
             RoundedRectangle(cornerRadius: 12)
-                .stroke(statusColor.opacity(0.3), lineWidth: 1.5)
+                .stroke(order.isTest == true ? Color.gray.opacity(0.2) : statusColor.opacity(0.3), lineWidth: 1.5)
         )
         .cornerRadius(12)
         .shadow(color: .black.opacity(0.06), radius: 4, x: 0, y: 2)
+        .opacity(order.isTest == true ? 0.7 : 1.0)
     }
 }

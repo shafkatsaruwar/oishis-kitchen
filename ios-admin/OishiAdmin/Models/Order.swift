@@ -12,8 +12,11 @@ struct Order: Codable, Identifiable {
     let specialRequests: String?
     var status: String
     let total: Double
-    let paymentStatus: String?
+    var paymentStatus: String?
+    var paymentMethod: String?
     let createdAt: String
+    var isTest: Bool?
+    var isVip: Bool?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -28,7 +31,10 @@ struct Order: Codable, Identifiable {
         case status
         case total
         case paymentStatus = "payment_status"
+        case paymentMethod = "payment_method"
         case createdAt = "created_at"
+        case isTest = "is_test"
+        case isVip = "is_vip"
     }
 }
 

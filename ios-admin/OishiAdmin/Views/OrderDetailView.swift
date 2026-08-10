@@ -6,6 +6,10 @@ struct OrderDetailView: View {
 
     @State private var isUpdating = false
     @State private var localStatus: String
+    @State private var showCashPayment = false
+    @State private var isUpdatingFlags = false
+    @State private var showDeleteConfirm = false
+    @State private var showReversePayConfirm = false
     @Environment(\.dismiss) private var dismiss
 
     private let statuses = ["pending", "confirmed", "preparing", "ready", "completed", "cancelled"]
@@ -20,9 +24,26 @@ struct OrderDetailView: View {
         service.orders.first(where: { $0.id == order.id }) ?? order
     }
 
+    private var paymentLabel: String {
+        switch currentOrder.paymentMethod {
+        case "venmo": return "💙 Paid via Venmo"
+        case "zelle": return "💜 Paid via Zelle"
+        default:      return "💵 Cash paid"
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 20) {
+                // Status (top)
+                sectionCard(title: "Update Status") {
+                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                        ForEach(statuses, id: \.self) { s in
+                            statusButton(s)
+                        }
+                    }
+                }
+
                 // Header
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Order #\(currentOrder.orderNumber)")
@@ -53,11 +74,13 @@ struct OrderDetailView: View {
 
                 // Pickup
                 sectionCard(title: "Pickup") {
-                    if let date = currentOrder.pickupDate {
-                        infoRow(icon: "calendar", label: date)
-                    }
-                    if let time = currentOrder.pickupTime {
-                        infoRow(icon: "clock.fill", label: time)
+                    HStack(spacing: 32) {
+                        if let date = currentOrder.pickupDate {
+                            infoRow(icon: "calendar", label: date)
+                        }
+                        if let time = currentOrder.pickupTime {
+                            infoRow(icon: "clock.fill", label: time)
+                        }
                     }
                 }
 
@@ -102,19 +125,108 @@ struct OrderDetailView: View {
                     }
                 }
 
-                // Status
-                sectionCard(title: "Update Status") {
-                    LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
-                        ForEach(statuses, id: \.self) { s in
-                            statusButton(s)
+                // Order flags
+                sectionCard(title: "Order Tags") {
+                    HStack(spacing: 12) {
+                        flagButton(
+                            label: "⭐ VIP",
+                            isActive: currentOrder.isVip == true,
+                            activeColor: Color(red: 0.788, green: 0.659, blue: 0.298)
+                        ) {
+                            toggleFlag(isTest: currentOrder.isTest == true, isVip: !(currentOrder.isVip == true))
+                        }
+                        flagButton(
+                            label: "🧪 Test Order",
+                            isActive: currentOrder.isTest == true,
+                            activeColor: .gray
+                        ) {
+                            toggleFlag(isTest: !(currentOrder.isTest == true), isVip: currentOrder.isVip == true)
                         }
                     }
                 }
+
+                // Payment section
+                if currentOrder.paymentStatus != "paid" {
+                    Button { showCashPayment = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "dollarsign.circle.fill").font(.title2)
+                            Text("Record Payment").fontWeight(.semibold)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption).opacity(0.7)
+                        }
+                        .foregroundColor(.white).padding().background(gold).cornerRadius(12)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    HStack(spacing: 10) {
+                        Image(systemName: "checkmark.circle.fill").foregroundColor(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(paymentLabel).fontWeight(.medium).foregroundColor(.green)
+                            Text("Tap undo to reverse").font(.caption).foregroundColor(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            showReversePayConfirm = true
+                        } label: {
+                            Label("Undo", systemImage: "arrow.uturn.backward")
+                                .font(.caption).fontWeight(.semibold)
+                                .foregroundColor(.orange)
+                                .padding(.horizontal, 10).padding(.vertical, 6)
+                                .background(Color.orange.opacity(0.12))
+                                .clipShape(Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding()
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Color.green.opacity(0.08))
+                    .cornerRadius(12)
+                }
+
+                // Delete button — test orders only
+                if currentOrder.isTest == true {
+                    Button(role: .destructive) {
+                        showDeleteConfirm = true
+                    } label: {
+                        Label("Delete Test Order", systemImage: "trash")
+                            .font(.subheadline)
+                            .fontWeight(.medium)
+                            .frame(maxWidth: .infinity)
+                            .padding()
+                            .background(Color.red.opacity(0.08))
+                            .foregroundColor(.red)
+                            .cornerRadius(12)
+                    }
+                    .buttonStyle(.plain)
+                }
+
             }
             .padding()
         }
         .navigationTitle("Order Detail")
         .navigationBarTitleDisplayMode(.inline)
+        .sheet(isPresented: $showCashPayment) {
+            CashPaymentView(preSelectedOrder: currentOrder)
+        }
+        .alert("Reverse Payment?", isPresented: $showReversePayConfirm) {
+            Button("Reverse", role: .destructive) {
+                Task { try? await service.reversePayment(orderId: currentOrder.id) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will mark order #\(currentOrder.orderNumber) as unpaid. You can re-record it afterwards.")
+        }
+        .alert("Delete Test Order?", isPresented: $showDeleteConfirm) {
+            Button("Delete", role: .destructive) {
+                Task {
+                    try? await service.deleteOrder(currentOrder.id)
+                    dismiss()
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This will permanently delete order #\(currentOrder.orderNumber). This cannot be undone.")
+        }
     }
 
     @ViewBuilder
@@ -128,6 +240,7 @@ struct OrderDetailView: View {
             content()
         }
         .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
         .background(Color(.secondarySystemBackground))
         .cornerRadius(12)
     }
@@ -205,6 +318,33 @@ struct OrderDetailView: View {
                 .cornerRadius(8)
         }
         .disabled(isUpdating)
+    }
+
+    private func flagButton(label: String, isActive: Bool, activeColor: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.subheadline)
+                .fontWeight(isActive ? .semibold : .regular)
+                .foregroundColor(isActive ? .white : .secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 10)
+                .background(isActive ? activeColor : Color(.tertiarySystemBackground))
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .stroke(isActive ? Color.clear : Color.secondary.opacity(0.3), lineWidth: 1)
+                )
+                .cornerRadius(10)
+        }
+        .disabled(isUpdatingFlags)
+    }
+
+    private func toggleFlag(isTest: Bool, isVip: Bool) {
+        guard !isUpdatingFlags else { return }
+        isUpdatingFlags = true
+        Task {
+            try? await service.updateOrderFlags(orderId: currentOrder.id, isTest: isTest, isVip: isVip)
+            isUpdatingFlags = false
+        }
     }
 
     private func statusColor(_ s: String) -> Color {

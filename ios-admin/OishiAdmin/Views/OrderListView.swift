@@ -5,6 +5,7 @@ struct OrderListView: View {
 
     @State private var searchText = ""
     @State private var selectedStatus = "all"
+    @State private var hideTestOrders = true
 
     private let statusFilters = ["all", "pending", "confirmed", "preparing", "ready", "completed", "cancelled"]
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
@@ -16,8 +17,13 @@ struct OrderListView: View {
                 || order.customerName.localizedCaseInsensitiveContains(searchText)
                 || order.orderNumber.localizedCaseInsensitiveContains(searchText)
                 || (order.customerPhone ?? "").contains(searchText)
-            return matchesStatus && matchesSearch
+            let matchesTestFilter = !hideTestOrders || order.isTest != true
+            return matchesStatus && matchesSearch && matchesTestFilter
         }
+    }
+
+    private var hiddenTestCount: Int {
+        service.orders.filter { $0.isTest == true }.count
     }
 
     private var pendingCount: Int {
@@ -92,14 +98,33 @@ struct OrderListView: View {
             .navigationTitle("Orders")
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    if service.isLoading {
-                        ProgressView().scaleEffect(0.8)
-                    } else {
+                    HStack(spacing: 12) {
                         Button {
-                            Task { await service.fetchOrders() }
+                            withAnimation { hideTestOrders.toggle() }
                         } label: {
-                            Image(systemName: "arrow.clockwise")
-                                .foregroundColor(gold)
+                            Image(systemName: hideTestOrders ? "flask" : "flask.fill")
+                                .foregroundColor(hideTestOrders ? .secondary : .orange)
+                                .overlay(alignment: .topTrailing) {
+                                    if hideTestOrders && hiddenTestCount > 0 {
+                                        Text("\(hiddenTestCount)")
+                                            .font(.system(size: 8, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(2)
+                                            .background(Color.orange)
+                                            .clipShape(Circle())
+                                            .offset(x: 5, y: -5)
+                                    }
+                                }
+                        }
+                        if service.isLoading {
+                            ProgressView().scaleEffect(0.8)
+                        } else {
+                            Button {
+                                Task { await service.fetchOrders() }
+                            } label: {
+                                Image(systemName: "arrow.clockwise")
+                                    .foregroundColor(gold)
+                            }
                         }
                     }
                 }
@@ -119,10 +144,6 @@ struct OrderListView: View {
         }
         .task {
             await service.fetchOrders()
-            service.startListening()
-        }
-        .onDisappear {
-            service.stopListening()
         }
         .alert("Error", isPresented: .constant(service.errorMessage != nil)) {
             Button("OK") { service.errorMessage = nil }
