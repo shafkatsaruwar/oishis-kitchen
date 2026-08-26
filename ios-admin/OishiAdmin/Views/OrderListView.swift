@@ -6,6 +6,8 @@ struct OrderListView: View {
     @State private var searchText = ""
     @State private var selectedStatus = "all"
     @State private var hideTestOrders = true
+    @State private var showPhoneOrder = false
+    @State private var showReviews = false
 
     private let statusFilters = ["all", "pending", "confirmed", "preparing", "ready", "completed", "cancelled"]
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
@@ -99,6 +101,14 @@ struct OrderListView: View {
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {
+                        Button { showPhoneOrder = true } label: {
+                            Image(systemName: "phone.badge.plus")
+                                .foregroundColor(gold)
+                        }
+                        Button { showReviews = true } label: {
+                            Image(systemName: "star.bubble")
+                                .foregroundColor(gold)
+                        }
                         Button {
                             withAnimation { hideTestOrders.toggle() }
                         } label: {
@@ -141,6 +151,12 @@ struct OrderListView: View {
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showPhoneOrder) {
+            PhoneOrderView().environmentObject(service)
+        }
+        .sheet(isPresented: $showReviews) {
+            ReviewsView()
         }
         .task {
             await service.fetchOrders()

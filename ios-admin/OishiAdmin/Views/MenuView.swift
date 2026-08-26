@@ -1,8 +1,13 @@
 import SwiftUI
 
 struct MenuView: View {
+    @State private var showLabelBatch = false
     @ObservedObject private var menuService = MenuService.shared
     @State private var editingItem: MenuItem?
+    /// A dish being created. Separate from editingItem so the sheet knows
+    /// whether to insert or update — the web makes the same distinction.
+    @State private var newItem: MenuItem?
+    @State private var createError: String?
     @State private var expanded: Set<String> = []
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
 
@@ -78,12 +83,26 @@ struct MenuView: View {
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    Button {
-                        Task { await menuService.fetchItems() }
-                    } label: {
-                        Image(systemName: "arrow.clockwise").foregroundColor(gold)
+                    HStack(spacing: 12) {
+                        Button { newItem = MenuView.blankDraft() } label: {
+                            Image(systemName: "plus").foregroundColor(gold)
+                        }
+                        .accessibilityLabel("Add item")
+                        // Label batches live here rather than on Orders: they're
+                        // about dishes, not a customer's order.
+                        Button { showLabelBatch = true } label: {
+                            Image(systemName: "tag").foregroundColor(gold)
+                        }
+                        Button {
+                            Task { await menuService.fetchItems() }
+                        } label: {
+                            Image(systemName: "arrow.clockwise").foregroundColor(gold)
+                        }
                     }
                 }
+            }
+            .sheet(isPresented: $showLabelBatch) {
+                LabelPrintView()
             }
             .task {
                 if menuService.items.isEmpty {
@@ -102,6 +121,48 @@ struct MenuView: View {
                 editingItem = nil
             }
         }
+        .sheet(item: $newItem) { draft in
+            MenuItemEditSheet(item: draft, isCreating: true) { created in
+                Task {
+                    do {
+                        _ = try await menuService.createItem(created)
+                    } catch {
+                        createError = error.localizedDescription
+                    }
+                }
+                newItem = nil
+            } onCancel: {
+                newItem = nil
+            }
+        }
+        .alert("Couldn't add the dish", isPresented: Binding(
+            get: { createError != nil },
+            set: { if !$0 { createError = nil } }
+        )) {
+            Button("OK", role: .cancel) { createError = nil }
+        } message: {
+            Text(createError ?? "")
+        }
+    }
+
+    /// An empty dish for the create sheet. The id is a placeholder — the insert
+    /// omits it and the database issues the real one.
+    private static func blankDraft() -> MenuItem {
+        MenuItem(
+            id: UUID(),
+            category: "",
+            categoryIcon: "",
+            categoryOrder: 0,
+            name: "",
+            description: "",
+            price: 0,
+            spiceLevel: 0,
+            options: nil,
+            trayOptions: nil,
+            minQty: 8,
+            isAvailable: true,
+            displayOrder: 0
+        )
     }
 }
 
@@ -173,20 +234,69 @@ struct MenuItemRow: View {
 
 struct MenuItemEditSheet: View {
     @State private var draft: MenuItem
+    let isCreating: Bool
     let onSave: (MenuItem) -> Void
     let onCancel: () -> Void
     @State private var isSaving = false
+    @State private var newCategory = false
+    @ObservedObject private var menuService = MenuService.shared
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
 
-    init(item: MenuItem, onSave: @escaping (MenuItem) -> Void, onCancel: @escaping () -> Void) {
+    init(item: MenuItem, isCreating: Bool = false,
+         onSave: @escaping (MenuItem) -> Void, onCancel: @escaping () -> Void) {
         _draft = State(initialValue: item)
+        self.isCreating = isCreating
         self.onSave = onSave
         self.onCancel = onCancel
+    }
+
+    private var existingCategories: [String] { menuService.categories.map(\.name) }
+
+    private var canSave: Bool {
+        !draft.name.trimmingCharacters(in: .whitespaces).isEmpty
+            && (!isCreating || !draft.category.trimmingCharacters(in: .whitespaces).isEmpty)
     }
 
     var body: some View {
         NavigationStack {
             Form {
+                if isCreating {
+                    Section("Category") {
+                        Picker("Section", selection: Binding(
+                            get: { newCategory ? "" : draft.category },
+                            set: { picked in
+                                if picked.isEmpty {
+                                    newCategory = true
+                                    draft.category = ""
+                                } else {
+                                    newCategory = false
+                                    draft.category = picked
+                                }
+                            }
+                        )) {
+                            ForEach(existingCategories, id: \.self) { name in
+                                Text(name).tag(name)
+                            }
+                            Text("New section…").tag("")
+                        }
+                        if newCategory {
+                            HStack {
+                                Text("Name")
+                                Spacer()
+                                TextField("Section name", text: $draft.category)
+                                    .multilineTextAlignment(.trailing)
+                            }
+                            HStack {
+                                Text("Icon")
+                                Spacer()
+                                TextField("🍽️", text: $draft.categoryIcon)
+                                    .multilineTextAlignment(.trailing)
+                                    .frame(width: 60)
+                            }
+                        }
+                    }
+                }
+
                 Section("Item Details") {
                     HStack {
                         Text("Name")
@@ -295,7 +405,7 @@ struct MenuItemEditSheet: View {
                     }
                 }
             }
-            .navigationTitle(draft.name)
+            .navigationTitle(isCreating && draft.name.isEmpty ? "Add Item" : draft.name)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
@@ -309,9 +419,11 @@ struct MenuItemEditSheet: View {
                         if isSaving {
                             ProgressView().scaleEffect(0.8)
                         } else {
-                            Text("Save").bold().foregroundColor(gold)
+                            Text(isCreating ? "Add" : "Save").bold()
+                                .foregroundColor(canSave ? gold : Color(.tertiaryLabel))
                         }
                     }
+                    .disabled(!canSave)
                     .disabled(isSaving || draft.name.isEmpty)
                 }
             }

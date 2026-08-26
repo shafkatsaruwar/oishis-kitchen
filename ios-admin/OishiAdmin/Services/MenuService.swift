@@ -89,6 +89,62 @@ class MenuService: ObservableObject {
         }
     }
 
+    /// Add a dish. Mirrors the web's create in src/pages/AdminMenu.jsx: a new
+    /// category inherits the next order number and the icon typed on the draft,
+    /// an existing one adopts whatever its siblings already use, so the two
+    /// registers keep the same section order.
+    func createItem(_ draft: MenuItem) async throws -> MenuItem {
+        struct NewItem: Encodable {
+            let name: String
+            let description: String
+            let price: Double
+            let spice_level: Int
+            let is_available: Bool
+            let min_qty: Int
+            let category: String
+            let category_icon: String
+            let category_order: Int
+            let display_order: Int
+            let options: [MenuItemOption]?
+            let tray_options: [MenuItemTrayOption]?
+        }
+
+        let category = draft.category.trimmingCharacters(in: .whitespaces)
+        let siblings = items.filter { $0.category == category }
+        let categoryOrder = siblings.first?.categoryOrder
+            ?? ((items.map(\.categoryOrder).max() ?? 0) + 1)
+        let categoryIcon = siblings.first?.categoryIcon
+            ?? (draft.categoryIcon.trimmingCharacters(in: .whitespaces).isEmpty
+                ? "🍽️" : draft.categoryIcon)
+        let displayOrder = (siblings.map(\.displayOrder).max() ?? 0) + 1
+
+        let body = NewItem(
+            name: draft.name.trimmingCharacters(in: .whitespaces),
+            description: draft.description,
+            price: draft.price,
+            spice_level: draft.spiceLevel,
+            is_available: true,
+            min_qty: draft.minQty,
+            category: category,
+            category_icon: categoryIcon,
+            category_order: categoryOrder,
+            display_order: displayOrder,
+            options: (draft.options?.isEmpty ?? true) ? nil : draft.options,
+            tray_options: (draft.trayOptions?.isEmpty ?? true) ? nil : draft.trayOptions
+        )
+
+        let rows: [MenuItem] = try await client
+            .from("menu_items")
+            .insert(body)
+            .select()
+            .execute()
+            .value
+        guard let created = rows.first else { throw SupabaseService.ServiceError.noRowsAffected }
+        items.append(created)
+        items.sort { ($0.categoryOrder, $0.displayOrder) < ($1.categoryOrder, $1.displayOrder) }
+        return created
+    }
+
     func toggleAvailability(item: MenuItem) async throws {
         let newValue = !item.isAvailable
         try await client

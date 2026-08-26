@@ -12,6 +12,13 @@
 		1BFC4C6D6FD25766E909A393 /* MenuService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C5D2DECA4D30ACA5EF19CDB /* MenuService.swift */; };
 		21C6B07A401E9FF9B72BCA74 /* SupabaseService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 41FA02C16B153160DB6836F9 /* SupabaseService.swift */; };
 		2F35B4DA999EDE2F4B08DC4E /* PaymentsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 590CC58D584F76CFD0794ACE /* PaymentsView.swift */; };
+		3D1A7E4B90C2F5A16B84D307 /* PhoneOrderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A9E20C4B15D8F63E0417C29 /* PhoneOrderView.swift */; };
+		4E2C91A7D3F58B60C1A47E32 /* ReviewsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B7D40E15C2A8F31D6083B4A /* ReviewsView.swift */; };
+		6F1A83D2E9047C5BA218F604 /* EditOrderView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C9E57A1F4B3806D5E92C173 /* EditOrderView.swift */; };
+		8D3F62B0A197E4C5D6801B29 /* POSView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5A0C748EB2D19F36C4E5A710 /* POSView.swift */; };
+		9C4E17A3D5B806F2E31A4C08 /* AdminShellView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6B2D80C4A917E5F3D046B21A /* AdminShellView.swift */; };
+		7E4B90C1D2A385F6E9027C48 /* AdminLoginView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F8A61D5C0B247E9A15D8302 /* AdminLoginView.swift */; };
+		2A5E91C7B384D06FE7215C93 /* IngredientsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C48D2071AF6935E1B802D5A6 /* IngredientsView.swift */; };
 		4679448AFE94E3390792F5FD /* OishiAdminApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C06AFEC2F334D348A4BD1D22 /* OishiAdminApp.swift */; };
 		5C1921830D879812ECDB6A44 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 72E6BA697D48453F5218D665 /* Assets.xcassets */; };
 		6C22C05B853D6629EA6CDF5F /* OrderDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */; };
@@ -19,12 +26,15 @@
 		92C8EE4763938E80901892BB /* Order.swift in Sources */ = {isa = PBXBuildFile; fileRef = 47F5173FB4F636B02F4F73E4 /* Order.swift */; };
 		A8A71464CF653B48AAB8FF91 /* OrderListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1E8DD62E5D30C86154E05025 /* OrderListView.swift */; };
 		AB25791486C5ABCC329ACFE9 /* GroceryItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4AFA880E65439A65007F6DB5 /* GroceryItem.swift */; };
+		A5102530BE124498B91AE36A /* TodoItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = ADF47445626948739C72E20F /* TodoItem.swift */; };
+		ADC91EA249B77F0B1077522F /* LabelPrintView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 279774A4A87AA9F55F3F4F4F /* LabelPrintView.swift */; };
 		B1603FE9C153BEDF7395FE70 /* NotificationManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9ABEDFD203D5959A3AF310AA /* NotificationManager.swift */; };
 		C2FADB88971D4BA38812833E /* OrderRowView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 01FDEF78CE1B53F9DFA1E485 /* OrderRowView.swift */; };
 		CF5890426E2C055E6DB034F7 /* MenuItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0364B396140E6A854B2C96F6 /* MenuItem.swift */; };
 		DFDD0D960C2C5104795C72D5 /* CashPaymentView.swift in Sources */ = {isa = PBXBuildFile; fileRef = E8127A0E456E055C88C195EA /* CashPaymentView.swift */; };
 		E1FACC07E5A0C137D046EDA3 /* ReceiptView.swift in Sources */ = {isa = PBXBuildFile; fileRef = AF735D98CCB58D2C884E0BAF /* ReceiptView.swift */; };
 		F34592F77B7BBA346267D8E2 /* GroceryListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68B35DDE3A553BD01B14210A /* GroceryListView.swift */; };
+		E880C1BEEEA14865A52C57FC /* TodoListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90B6E71874B8428CADBE874A /* TodoListView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -33,16 +43,26 @@
 		0364B396140E6A854B2C96F6 /* MenuItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuItem.swift; sourceTree = "<group>"; };
 		1C5D2DECA4D30ACA5EF19CDB /* MenuService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MenuService.swift; sourceTree = "<group>"; };
 		1E8DD62E5D30C86154E05025 /* OrderListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderListView.swift; sourceTree = "<group>"; };
+		279774A4A87AA9F55F3F4F4F /* LabelPrintView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabelPrintView.swift; sourceTree = "<group>"; };
 		4005E5344BA27D5E2732141B /* OishiAdmin.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = OishiAdmin.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		41FA02C16B153160DB6836F9 /* SupabaseService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SupabaseService.swift; sourceTree = "<group>"; };
 		47F5173FB4F636B02F4F73E4 /* Order.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Order.swift; sourceTree = "<group>"; };
 		4AFA880E65439A65007F6DB5 /* GroceryItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroceryItem.swift; sourceTree = "<group>"; };
+		ADF47445626948739C72E20F /* TodoItem.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoItem.swift; sourceTree = "<group>"; };
 		590CC58D584F76CFD0794ACE /* PaymentsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaymentsView.swift; sourceTree = "<group>"; };
 		68B35DDE3A553BD01B14210A /* GroceryListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GroceryListView.swift; sourceTree = "<group>"; };
+		90B6E71874B8428CADBE874A /* TodoListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodoListView.swift; sourceTree = "<group>"; };
 		72E6BA697D48453F5218D665 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		9630409195E7A9B8B542F1CF /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		9ABEDFD203D5959A3AF310AA /* NotificationManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NotificationManager.swift; sourceTree = "<group>"; };
+		7A9E20C4B15D8F63E0417C29 /* PhoneOrderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PhoneOrderView.swift; sourceTree = "<group>"; };
 		AF735D98CCB58D2C884E0BAF /* ReceiptView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReceiptView.swift; sourceTree = "<group>"; };
+		9B7D40E15C2A8F31D6083B4A /* ReviewsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReviewsView.swift; sourceTree = "<group>"; };
+		2C9E57A1F4B3806D5E92C173 /* EditOrderView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = EditOrderView.swift; sourceTree = "<group>"; };
+		5A0C748EB2D19F36C4E5A710 /* POSView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = POSView.swift; sourceTree = "<group>"; };
+		6B2D80C4A917E5F3D046B21A /* AdminShellView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminShellView.swift; sourceTree = "<group>"; };
+		3F8A61D5C0B247E9A15D8302 /* AdminLoginView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdminLoginView.swift; sourceTree = "<group>"; };
+		C48D2071AF6935E1B802D5A6 /* IngredientsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IngredientsView.swift; sourceTree = "<group>"; };
 		C06AFEC2F334D348A4BD1D22 /* OishiAdminApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OishiAdminApp.swift; sourceTree = "<group>"; };
 		C32E0093C997E6AD65487C10 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderDetailView.swift; sourceTree = "<group>"; };
@@ -86,6 +106,7 @@
 			isa = PBXGroup;
 			children = (
 				4AFA880E65439A65007F6DB5 /* GroceryItem.swift */,
+				ADF47445626948739C72E20F /* TodoItem.swift */,
 				0364B396140E6A854B2C96F6 /* MenuItem.swift */,
 				47F5173FB4F636B02F4F73E4 /* Order.swift */,
 			);
@@ -95,15 +116,24 @@
 		73496ABAA4D89D7FA2326E26 /* Views */ = {
 			isa = PBXGroup;
 			children = (
+				3F8A61D5C0B247E9A15D8302 /* AdminLoginView.swift */,
 				C32E0093C997E6AD65487C10 /* CalendarView.swift */,
+				2C9E57A1F4B3806D5E92C173 /* EditOrderView.swift */,
 				E8127A0E456E055C88C195EA /* CashPaymentView.swift */,
 				68B35DDE3A553BD01B14210A /* GroceryListView.swift */,
+				90B6E71874B8428CADBE874A /* TodoListView.swift */,
+				C48D2071AF6935E1B802D5A6 /* IngredientsView.swift */,
+				279774A4A87AA9F55F3F4F4F /* LabelPrintView.swift */,
 				00E73F37824831D272924ED0 /* MenuView.swift */,
 				CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */,
 				1E8DD62E5D30C86154E05025 /* OrderListView.swift */,
 				01FDEF78CE1B53F9DFA1E485 /* OrderRowView.swift */,
 				590CC58D584F76CFD0794ACE /* PaymentsView.swift */,
+				5A0C748EB2D19F36C4E5A710 /* POSView.swift */,
+				6B2D80C4A917E5F3D046B21A /* AdminShellView.swift */,
+				7A9E20C4B15D8F63E0417C29 /* PhoneOrderView.swift */,
 				AF735D98CCB58D2C884E0BAF /* ReceiptView.swift */,
+				9B7D40E15C2A8F31D6083B4A /* ReviewsView.swift */,
 			);
 			path = Views;
 			sourceTree = "<group>";
@@ -204,7 +234,10 @@
 				86E89384DA5FDCC3846E1B7F /* CalendarView.swift in Sources */,
 				DFDD0D960C2C5104795C72D5 /* CashPaymentView.swift in Sources */,
 				AB25791486C5ABCC329ACFE9 /* GroceryItem.swift in Sources */,
+				A5102530BE124498B91AE36A /* TodoItem.swift in Sources */,
 				F34592F77B7BBA346267D8E2 /* GroceryListView.swift in Sources */,
+				E880C1BEEEA14865A52C57FC /* TodoListView.swift in Sources */,
+				ADC91EA249B77F0B1077522F /* LabelPrintView.swift in Sources */,
 				CF5890426E2C055E6DB034F7 /* MenuItem.swift in Sources */,
 				1BFC4C6D6FD25766E909A393 /* MenuService.swift in Sources */,
 				140843F0E49B8167EFB9DF66 /* MenuView.swift in Sources */,
@@ -215,7 +248,14 @@
 				A8A71464CF653B48AAB8FF91 /* OrderListView.swift in Sources */,
 				C2FADB88971D4BA38812833E /* OrderRowView.swift in Sources */,
 				2F35B4DA999EDE2F4B08DC4E /* PaymentsView.swift in Sources */,
+				3D1A7E4B90C2F5A16B84D307 /* PhoneOrderView.swift in Sources */,
 				E1FACC07E5A0C137D046EDA3 /* ReceiptView.swift in Sources */,
+				4E2C91A7D3F58B60C1A47E32 /* ReviewsView.swift in Sources */,
+				6F1A83D2E9047C5BA218F604 /* EditOrderView.swift in Sources */,
+				8D3F62B0A197E4C5D6801B29 /* POSView.swift in Sources */,
+				9C4E17A3D5B806F2E31A4C08 /* AdminShellView.swift in Sources */,
+				7E4B90C1D2A385F6E9027C48 /* AdminLoginView.swift in Sources */,
+				2A5E91C7B384D06FE7215C93 /* IngredientsView.swift in Sources */,
 				21C6B07A401E9FF9B72BCA74 /* SupabaseService.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -292,7 +332,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 12;
 				DEVELOPMENT_TEAM = 9NND6657B2;
 				INFOPLIST_FILE = OishiAdmin/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -304,7 +344,7 @@
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
 		};
@@ -370,7 +410,7 @@
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 1;
+				CURRENT_PROJECT_VERSION = 12;
 				DEVELOPMENT_TEAM = 9NND6657B2;
 				INFOPLIST_FILE = OishiAdmin/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -382,7 +422,7 @@
 				SDKROOT = iphoneos;
 				SUPPORTED_PLATFORMS = "iphonesimulator iphoneos";
 				SWIFT_VERSION = 5.9;
-				TARGETED_DEVICE_FAMILY = 1;
+				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Release;
 		};

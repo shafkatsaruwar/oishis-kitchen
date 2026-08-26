@@ -12,6 +12,12 @@ class SupabaseService: ObservableObject {
 
     @Published var orders: [Order] = []
     @Published var groceryItems: [GroceryItem] = []
+    @Published var todos: [TodoItem] = []
+    /// True when the tasks table is missing — an empty list and an absent table
+    /// look identical otherwise, and only one of them is fixed by running SQL.
+    @Published var todosUnavailable = false
+    @Published var reviews: [Review] = []
+    @Published var ingredients: [Ingredient] = []
     @Published var isLoading = false
     @Published var errorMessage: String?
 
@@ -19,12 +25,87 @@ class SupabaseService: ObservableObject {
 
     private var realtimeTask: Task<Void, Never>?
     private var refreshTimer: Timer?
+    private var fetchesInFlight = 0
+
+    /// Sign-in state. Under RLS, writes only succeed for the signed-in admin;
+    /// reads of public data work either way.
+    @Published var isSignedIn = false
+    @Published var authChecked = false
 
     private init() {}
 
+    // MARK: - Auth
+
+    func restoreSession() async {
+        do {
+            _ = try await client.auth.session
+            isSignedIn = true
+        } catch {
+            isSignedIn = false
+        }
+        authChecked = true
+    }
+
+    /// Emails a 6-digit code. Works for accounts created through Google on the
+    /// website — Supabase matches the existing user by email, so there's no
+    /// password to remember and nothing to set up.
+    ///
+    /// `shouldCreateUser: false` matters: a typo in the email must fail rather
+    /// than quietly create a second, non-admin account.
+    func sendEmailCode(email: String) async throws {
+        try await client.auth.signInWithOTP(email: email, shouldCreateUser: false)
+    }
+
+    func verifyEmailCode(email: String, code: String) async throws {
+        try await client.auth.verifyOTP(email: email, token: code, type: .email)
+        isSignedIn = true
+    }
+
+    /// Kept for an account that does have a password set.
+    func signIn(email: String, password: String) async throws {
+        try await client.auth.signIn(email: email, password: password)
+        isSignedIn = true
+    }
+
+    func signOut() async {
+        try? await client.auth.signOut()
+        isSignedIn = false
+    }
+
+    enum ServiceError: LocalizedError {
+        case noRowsAffected
+
+        var errorDescription: String? {
+            switch self {
+            case .noRowsAffected:
+                return "The database didn't update any order. Nothing was saved — please try again."
+            }
+        }
+    }
+
+    /// A cancelled request is not a failure worth showing. SwiftUI cancels `.task`
+    /// when a view disappears (tab switches), and `startListening()`/`stopListening()`
+    /// cancel `realtimeTask` while its refresh is still in flight. Reporting those
+    /// left the order list empty behind a "Swift.CancellationError" alert.
+    private static func isCancellation(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        let ns = error as NSError
+        return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
+    }
+
+    private func replaceLocal(_ updated: Order) {
+        if let idx = orders.firstIndex(where: { $0.id == updated.id }) {
+            orders[idx] = updated
+        }
+    }
+
     func fetchOrders() async {
+        fetchesInFlight += 1
         isLoading = true
-        errorMessage = nil
+        defer {
+            fetchesInFlight -= 1
+            if fetchesInFlight == 0 { isLoading = false }
+        }
         do {
             let result: [Order] = try await client
                 .from("orders")
@@ -33,50 +114,212 @@ class SupabaseService: ObservableObject {
                 .execute()
                 .value
             orders = result
+            errorMessage = nil
         } catch {
+            guard !Self.isCancellation(error) else { return }
             errorMessage = error.localizedDescription
         }
-        isLoading = false
     }
 
     func updatePaymentStatus(orderId: UUID, method: String = "cash") async throws {
         struct PayUpdate: Encodable { let payment_status: String; let payment_method: String }
-        try await client
-            .from("orders")
-            .update(PayUpdate(payment_status: "paid", payment_method: method))
-            .eq("id", value: orderId.uuidString)
-            .execute()
-        if let idx = orders.firstIndex(where: { $0.id == orderId }) {
-            orders[idx].paymentStatus = "paid"
-            orders[idx].paymentMethod = method
-        }
+        // The write runs in its own unstructured Task so it does NOT inherit
+        // cancellation — backgrounding the app or dismissing the sheet mid-request
+        // must never abandon a payment write halfway.
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .update(PayUpdate(payment_status: "paid", payment_method: method))
+                .eq("id", value: orderId.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        // Without `.select()` PostgREST returns 204 whether it matched one row or
+        // none, so a write blocked by RLS looked identical to success — the UI
+        // showed the change and the next refresh silently reverted it.
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        replaceLocal(updated)
     }
 
     func reversePayment(orderId: UUID) async throws {
-        struct PayRevert: Encodable { let payment_status: String?; let payment_method: String? }
-        try await client
-            .from("orders")
-            .update(PayRevert(payment_status: nil, payment_method: nil))
-            .eq("id", value: orderId.uuidString)
-            .execute()
-        if let idx = orders.firstIndex(where: { $0.id == orderId }) {
-            orders[idx].paymentStatus = nil
-            orders[idx].paymentMethod = nil
+        // Explicit encodeNil guarantees "null" is written in JSON, not omitted
+        struct PayRevert: Encodable {
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encodeNil(forKey: .payment_status)
+                try c.encodeNil(forKey: .payment_method)
+            }
+            enum CodingKeys: String, CodingKey { case payment_status, payment_method }
         }
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .update(PayRevert())
+                .eq("id", value: orderId.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        replaceLocal(updated)
+    }
+
+    /// Creates an order taken over the phone. Mirrors the fields the web checkout
+    /// writes (src/pages/Checkout.jsx) so phone and web orders are indistinguishable
+    /// downstream — same item shape, same 6-character order number, same tax basis.
+    func createOrder(
+        customerName: String,
+        customerPhone: String,
+        customerEmail: String,
+        items: [OrderItem],
+        subtotal: Double,
+        tax: Double,
+        total: Double,
+        pickupDate: String,
+        pickupTime: String,
+        specialRequests: String?,
+        status: String,
+        paymentMethod: String,
+        paymentStatus: String
+    ) async throws -> Order {
+        struct NewOrder: Encodable {
+            let order_number: String
+            let customer_name: String
+            let customer_email: String
+            let customer_phone: String
+            let items: [OrderItem]
+            let subtotal: Double
+            let tax: Double
+            let total: Double
+            let pickup_date: String
+            let pickup_time: String
+            let special_requests: String?
+            let status: String
+            let payment_method: String
+            let payment_status: String
+        }
+
+        let payload = NewOrder(
+            order_number: Self.generateOrderNumber(),
+            customer_name: customerName,
+            customer_email: customerEmail,
+            customer_phone: customerPhone,
+            items: items,
+            subtotal: subtotal,
+            tax: tax,
+            total: total,
+            pickup_date: pickupDate,
+            pickup_time: pickupTime,
+            special_requests: specialRequests,
+            status: status,
+            payment_method: paymentMethod,
+            payment_status: paymentStatus
+        )
+
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .insert(payload)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        guard let created = rows.first else { throw ServiceError.noRowsAffected }
+        orders.insert(created, at: 0)
+        return created
+    }
+
+    /// Six base-36 characters, uppercased — same format the web checkout generates.
+    private static func generateOrderNumber() -> String {
+        let alphabet = Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789")
+        return String((0..<6).map { _ in alphabet.randomElement()! })
+    }
+
+    /// Taxes removed 2026-08-16 — matches TAX_RATE = 0 in the web checkout.
+    static let taxRate = 0.0
+
+    /// The subtotal recomputed from the line items when the row doesn't carry one,
+    /// so older orders still total correctly.
+    static func subtotal(of order: Order) -> Double {
+        if let stored = order.subtotal { return stored }
+        return order.items.reduce(0) { $0 + ($1.price ?? 0) * Double($1.quantity ?? 0) }
+    }
+
+    /// Removes or reinstates tax on an order that already exists — a customer who
+    /// turns out to be tax-exempt after ordering. Mirrors setOrderTaxExempt in
+    /// the web admin (src/lib/orderMutations.js).
+    func setTaxExempt(order: Order, exempt: Bool) async throws {
+        struct TaxUpdate: Encodable {
+            let subtotal: Double
+            let tax: Double
+            let total: Double
+        }
+
+        let sub = ((Self.subtotal(of: order)) * 100).rounded() / 100
+        let tax = exempt ? 0 : ((sub * Self.taxRate) * 100).rounded() / 100
+        let payload = TaxUpdate(subtotal: sub, tax: tax, total: ((sub + tax) * 100).rounded() / 100)
+
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .update(payload)
+                .eq("id", value: order.id.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        replaceLocal(updated)
+    }
+
+    /// Replaces an order's line items and recomputes its totals — the app-side
+    /// twin of updateOrderItems in the web admin.
+    func updateOrderItems(order: Order, items: [OrderItem]) async throws {
+        struct ItemsUpdate: Encodable {
+            let items: [OrderItem]
+            let subtotal: Double
+            let tax: Double
+            let total: Double
+        }
+        let sub = ((items.reduce(0) { $0 + ($1.price ?? 0) * Double($1.quantity ?? 0) }) * 100).rounded() / 100
+        let tax = ((sub * Self.taxRate) * 100).rounded() / 100
+        let payload = ItemsUpdate(items: items, subtotal: sub, tax: tax,
+                                  total: ((sub + tax) * 100).rounded() / 100)
+
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .update(payload)
+                .eq("id", value: order.id.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        replaceLocal(updated)
     }
 
     func updateStatus(orderId: UUID, status: String) async throws {
-        try await client
-            .from("orders")
-            .update(["status": status])
-            .eq("id", value: orderId.uuidString)
-            .execute()
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .update(["status": status])
+                .eq("id", value: orderId.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
 
-        if let idx = orders.firstIndex(where: { $0.id == orderId }) {
-            orders[idx].status = status
-            if status == "ready" {
-                await notifyOrderReady(orders[idx])
-            }
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        replaceLocal(updated)
+        if status == "ready" {
+            await notifyOrderReady(updated)
         }
     }
 
@@ -132,18 +375,24 @@ class SupabaseService: ObservableObject {
 
     func updateOrderFlags(orderId: UUID, isTest: Bool, isVip: Bool) async throws {
         struct Flags: Encodable { let is_test: Bool; let is_vip: Bool }
-        try await client
-            .from("orders")
-            .update(Flags(is_test: isTest, is_vip: isVip))
-            .eq("id", value: orderId.uuidString)
-            .execute()
-        if let idx = orders.firstIndex(where: { $0.id == orderId }) {
-            orders[idx].isTest = isTest
-            orders[idx].isVip = isVip
-        }
+        let rows: [Order] = try await Task {
+            try await client
+                .from("orders")
+                .update(Flags(is_test: isTest, is_vip: isVip))
+                .eq("id", value: orderId.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        replaceLocal(updated)
     }
 
     func startListening() {
+        // Every scene `.active` calls this; without invalidating first, each
+        // foreground added another 30s timer on top of the last.
+        refreshTimer?.invalidate()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { await self?.fetchOrders() }
         }
@@ -152,12 +401,12 @@ class SupabaseService: ObservableObject {
         realtimeTask = Task {
             do {
                 let channel = client.channel("orders-admin")
-                let changes = await channel.postgresChange(
+                let changes = channel.postgresChange(
                     AnyAction.self,
                     schema: "public",
                     table: "orders"
                 )
-                await channel.subscribe()
+                try await channel.subscribeWithError()
 
                 for await change in changes {
                     guard !Task.isCancelled else { break }
@@ -206,6 +455,186 @@ class SupabaseService: ObservableObject {
         orders.removeAll { $0.id == orderId }
     }
 
+    // MARK: - Reviews
+
+    /// Customer reviews, newest first. Read-only here — moderation lives on the
+    /// website, which is where the approve/hide controls are.
+    func fetchReviews() async throws {
+        do {
+            let result: [Review] = try await client
+                .from("reviews")
+                .select()
+                .order("created_at", ascending: false)
+                .execute()
+                .value
+            reviews = result
+        } catch {
+            guard !Self.isCancellation(error) else { return }
+            throw error
+        }
+    }
+
+    /// Publish, hide or delete a review. Verified writes like the rest — a
+    /// moderation action that silently affected nothing would be invisible.
+    func setReviewStatus(id: UUID, status: String) async throws {
+        struct StatusUpdate: Encodable { let status: String }
+        let rows: [Review] = try await Task {
+            try await client
+                .from("reviews")
+                .update(StatusUpdate(status: status))
+                .eq("id", value: id.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        if let idx = reviews.firstIndex(where: { $0.id == id }) {
+            reviews[idx] = updated
+        }
+    }
+
+    func deleteReview(id: UUID) async throws {
+        try await Task {
+            try await client
+                .from("reviews")
+                .delete()
+                .eq("id", value: id.uuidString)
+                .execute()
+        }.value
+        reviews.removeAll { $0.id == id }
+    }
+
+    // MARK: - Ingredients (pantry)
+
+    func fetchIngredients() async throws {
+        do {
+            let result: [Ingredient] = try await client
+                .from("ingredients")
+                .select()
+                .order("name")
+                .execute()
+                .value
+            ingredients = result
+        } catch {
+            guard !Self.isCancellation(error) else { return }
+            throw error
+        }
+    }
+
+    func createIngredient(name: String, quantity: Double, unit: String, barcode: String?) async throws {
+        struct NewIngredient: Encodable {
+            let name: String
+            let quantity: Double
+            let unit: String
+            let barcode: String?
+        }
+        let rows: [Ingredient] = try await Task {
+            try await client
+                .from("ingredients")
+                .insert(NewIngredient(name: name, quantity: quantity, unit: unit, barcode: barcode))
+                .select()
+                .execute()
+                .value
+        }.value
+        guard let created = rows.first else { throw ServiceError.noRowsAffected }
+        ingredients.append(created)
+        ingredients.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    }
+
+    func adjustIngredient(_ ingredient: Ingredient, by delta: Double) async throws {
+        struct QtyUpdate: Encodable { let quantity: Double }
+        let next = max(0, ingredient.quantity + delta)
+        let rows: [Ingredient] = try await Task {
+            try await client
+                .from("ingredients")
+                .update(QtyUpdate(quantity: next))
+                .eq("id", value: ingredient.id.uuidString)
+                .select()
+                .execute()
+                .value
+        }.value
+        guard let updated = rows.first else { throw ServiceError.noRowsAffected }
+        if let idx = ingredients.firstIndex(where: { $0.id == updated.id }) {
+            ingredients[idx] = updated
+        }
+    }
+
+    func deleteIngredient(_ ingredient: Ingredient) async throws {
+        try await client
+            .from("ingredients")
+            .delete()
+            .eq("id", value: ingredient.id.uuidString)
+            .execute()
+        ingredients.removeAll { $0.id == ingredient.id }
+    }
+
+    // MARK: - To-Do
+
+    func fetchTodos() async {
+        do {
+            let result: [TodoItem] = try await client
+                .from("tasks")
+                .select()
+                .order("is_done")
+                // Nulls last: an undated task is not more urgent than a dated one.
+                .order("due_date", ascending: true, nullsFirst: false)
+                .order("created_at", ascending: false)
+                .execute()
+                .value
+            todos = result
+            todosUnavailable = false
+        } catch {
+            todos = []
+            todosUnavailable = true
+        }
+    }
+
+    func addTodo(title: String, due: String?) async throws {
+        struct NewTodo: Encodable { let title: String; let due_date: String? }
+        let item: TodoItem = try await client
+            .from("tasks")
+            .insert(NewTodo(title: title, due_date: due))
+            .select()
+            .single()
+            .execute()
+            .value
+        todos.insert(item, at: 0)
+    }
+
+    func toggleTodo(_ item: TodoItem) async throws {
+        try await client
+            .from("tasks")
+            .update(["is_done": !item.is_done])
+            .eq("id", value: item.id.uuidString)
+            .execute()
+        if let idx = todos.firstIndex(where: { $0.id == item.id }) {
+            todos[idx].is_done = !item.is_done
+        }
+    }
+
+    func updateTodo(_ item: TodoItem, title: String, due: String?) async throws {
+        struct TodoUpdate: Encodable { let title: String; let due_date: String? }
+        try await client
+            .from("tasks")
+            .update(TodoUpdate(title: title, due_date: due))
+            .eq("id", value: item.id.uuidString)
+            .execute()
+        if let idx = todos.firstIndex(where: { $0.id == item.id }) {
+            todos[idx].title = title
+            todos[idx].due_date = due
+        }
+    }
+
+    func deleteTodo(_ item: TodoItem) async throws {
+        try await client
+            .from("tasks")
+            .delete()
+            .eq("id", value: item.id.uuidString)
+            .execute()
+        todos.removeAll { $0.id == item.id }
+    }
+
     // MARK: - Grocery Items
 
     func fetchGroceryItems() async {
@@ -223,11 +652,11 @@ class SupabaseService: ObservableObject {
         }
     }
 
-    func addGroceryItem(name: String, quantity: String?) async throws {
-        struct NewItem: Encodable { let name: String; let quantity: String? }
+    func addGroceryItem(name: String, quantity: String?, store: String? = nil) async throws {
+        struct NewItem: Encodable { let name: String; let quantity: String?; let store: String? }
         let item: GroceryItem = try await client
             .from("grocery_items")
-            .insert(NewItem(name: name, quantity: quantity))
+            .insert(NewItem(name: name, quantity: quantity, store: store))
             .select()
             .single()
             .execute()
@@ -264,6 +693,47 @@ class SupabaseService: ObservableObject {
             .execute()
         if let idx = groceryItems.firstIndex(where: { $0.id == item.id }) {
             groceryItems[idx].price = price
+        }
+    }
+
+    func updateGroceryItemStore(_ item: GroceryItem, store: String?) async throws {
+        struct StoreUpdate: Encodable { let store: String? }
+        try await client
+            .from("grocery_items")
+            .update(StoreUpdate(store: store))
+            .eq("id", value: item.id.uuidString)
+            .execute()
+        if let idx = groceryItems.firstIndex(where: { $0.id == item.id }) {
+            groceryItems[idx].store = store
+        }
+    }
+
+    /// Name, quantity, price and shop in one write — the iPad equivalent of the
+    /// web's pencil. Price and store keep their own single-field updates for
+    /// the quick tap and the swipe.
+    func updateGroceryItem(
+        _ item: GroceryItem,
+        name: String,
+        quantity: String?,
+        price: Double?,
+        store: String?
+    ) async throws {
+        struct ItemUpdate: Encodable {
+            let name: String
+            let quantity: String?
+            let price: Double?
+            let store: String?
+        }
+        try await client
+            .from("grocery_items")
+            .update(ItemUpdate(name: name, quantity: quantity, price: price, store: store))
+            .eq("id", value: item.id.uuidString)
+            .execute()
+        if let idx = groceryItems.firstIndex(where: { $0.id == item.id }) {
+            groceryItems[idx].name = name
+            groceryItems[idx].quantity = quantity
+            groceryItems[idx].price = price
+            groceryItems[idx].store = store
         }
     }
 
