@@ -409,7 +409,7 @@ struct POSView: View {
                 .padding(.top, 8)
             }
             .padding(isPhone ? 8 : 10)
-            .aspectRatio(isPhone ? 1 : nil, contentMode: .fit)
+            .modifier(SquareIfPhone(active: isPhone))
             .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground)))
             .overlay(RoundedRectangle(cornerRadius: 14)
                 .strokeBorder(count > 0 ? accent.opacity(0.6) : .clear, lineWidth: 1.5))
@@ -1177,6 +1177,23 @@ struct POSView: View {
                 errorMessage = error.localizedDescription
                 isSaving = false
             }
+        }
+    }
+}
+
+/// Applies the square shape or doesn't — `.aspectRatio(nil, contentMode: .fit)`
+/// is not a no-op. nil means "keep this view's own aspect ratio and fit it into
+/// the proposal", so passing nil on iPad sized every tile to its text instead of
+/// to its grid cell, leaving ragged widths and gaps.
+private struct SquareIfPhone: ViewModifier {
+    let active: Bool
+
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if active {
+            content.aspectRatio(1, contentMode: .fit)
+        } else {
+            content
         }
     }
 }
