@@ -1,0 +1,9 @@
+# Xcode build output
+build/
+DerivedData/
+
+# Per-user Xcode state — window layout, breakpoints, last open file
+xcuserdata/
+*.xcuserstate
+
+.DS_Store
