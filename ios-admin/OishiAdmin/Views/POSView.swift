@@ -1,0 +1,1182 @@
+import SwiftUI
+
+/// The register: build a ticket, hit Charge, done. Walk-in counter sales, so no
+/// 8-serving minimum — two samosas at the counter is a sale, not a catering
+/// order. Mirrors the web admin's Register page.
+struct POSView: View {
+    /// Set on a phone, where there is no rail. It puts Menu in the navigation
+    /// bar next to the title — at the bottom it collided with the search field,
+    /// which iOS now parks down there too.
+    var onMenu: (() -> Void)?
+
+    @EnvironmentObject var service: SupabaseService
+    @ObservedObject private var menu = MenuService.shared
+
+    struct Line: Identifiable {
+        let id = UUID()
+        let key: String
+        var name: String
+        var price: Double
+        var quantity: Int
+    }
+
+    struct Variant: Identifiable, Hashable {
+        let key: String
+        let chip: String
+        let lineName: String
+        let price: Double
+        let isTray: Bool
+        var id: String { key }
+    }
+
+    @State private var lines: [Line] = []
+    /// The dish whose sizes are being chosen. Sizes live in a sheet, not on the
+    /// tile: chips packed into a card are a mis-tap waiting to happen, and here
+    /// their .onTapGesture sat inside the card's Button, which SwiftUI often
+    /// swallows — so a tap could ring the current size instead of switching.
+    @State private var pickerItem: MenuItem?
+    @State private var searchText = ""
+    @State private var customName = ""
+    @State private var customPrice = ""
+    /// nil = All, "favorites" = the starred chip, otherwise a category name.
+    @State private var category: String?
+    /// The opening section is chosen once per launch. After that the chips are
+    /// yours — tapping All has to stick, not get overridden on the next refresh.
+    @State private var didPickOpeningCategory = false
+    @State private var showCustomAmount = false
+    @Environment(\.horizontalSizeClass) private var sizeClass
+
+    // The same QR screenshots the Payments tab manages
+    /// Favourite dish ids, comma separated — the high-runners you tap all day.
+    @AppStorage("posFavorites") private var favoritesRaw: String = ""
+    /// Starred sections, pinned to the front of the chip row. The row runs off
+    /// the screen on a phone, so the sections rung all day should not be a scroll away.
+    @AppStorage("posFavoriteCategories") private var favoriteCategoriesRaw: String = ""
+    @State private var confirmClear = false
+
+    @AppStorage("venmoQRData") private var venmoQRData: Data = Data()
+    @AppStorage("zelleQRData") private var zelleQRData: Data = Data()
+
+    @State private var showCharge = false
+    @State private var showEOD = false
+    @State private var isScanning = false
+    @State private var scanToast: String?
+    @State private var method = "cash"
+    @State private var tenderedText = ""
+    @State private var isSaving = false
+    @State private var done: (orderNumber: String, change: Double, method: String)? = nil
+    @State private var errorMessage: String?
+
+    private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
+    private let methods = [("cash", "💵 Cash"), ("venmo", "💙 Venmo"), ("zelle", "💜 Zelle")]
+    private let quickAmounts: [Double] = [10, 20, 50, 100]
+
+    private var subtotal: Double {
+        ((lines.reduce(0) { $0 + $1.price * Double($1.quantity) }) * 100).rounded() / 100
+    }
+    private var tax: Double { ((subtotal * SupabaseService.taxRate) * 100).rounded() / 100 }
+    private var total: Double { ((subtotal + tax) * 100).rounded() / 100 }
+    private var itemCount: Int { lines.reduce(0) { $0 + $1.quantity } }
+
+    private var tendered: Double? { Double(tenderedText) }
+    private var change: Double? {
+        guard let tendered else { return nil }
+        return ((tendered - total) * 100).rounded() / 100
+    }
+    private var canCharge: Bool {
+        !lines.isEmpty && !isSaving && (method != "cash" || (change ?? -1) >= 0)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if let done {
+                    doneView(done)
+                } else {
+                    registerView
+                }
+            }
+            .navigationTitle("Register")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if let onMenu {
+                    ToolbarItem(placement: .navigationBarLeading) {
+                        HStack(spacing: 8) {
+                            Button(action: onMenu) {
+                                Label("Menu", systemImage: "line.3.horizontal")
+                                    .font(.subheadline.weight(.semibold))
+                            }
+                            if service.pendingCount > 0 {
+                                Text("\(service.pendingCount)")
+                                    .font(.caption2).fontWeight(.bold)
+                                    .foregroundColor(.white)
+                                    .frame(minWidth: 18, minHeight: 18)
+                                    .background(Circle().fill(Color.orange))
+                            }
+                        }
+                    }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    HStack(spacing: 16) {
+                        Button { isScanning = true } label: {
+                            Image(systemName: "barcode.viewfinder")
+                                .foregroundColor(gold)
+                        }
+                        Button { showEOD = true } label: {
+                            Image(systemName: "chart.bar.doc.horizontal")
+                                .foregroundColor(gold)
+                        }
+                    }
+                }
+            }
+            .sheet(isPresented: $showEOD) { endOfDaySheet }
+            .fullScreenCover(isPresented: $isScanning) {
+                BarcodeScannerView { code in
+                    isScanning = false
+                    ringUpScanned(code)
+                } onCancel: {
+                    isScanning = false
+                }
+            }
+            .overlay(alignment: .bottom) {
+                if let scanToast {
+                    Text(scanToast)
+                        .font(.subheadline).fontWeight(.semibold)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 18).padding(.vertical, 12)
+                        .background(Capsule().fill(Color.green))
+                        .padding(.bottom, 90)
+                        .transition(.move(edge: .bottom).combined(with: .opacity))
+                }
+            }
+            .alert("Sale Not Recorded", isPresented: Binding(
+                get: { errorMessage != nil },
+                set: { if !$0 { errorMessage = nil } }
+            )) {
+                Button("OK", role: .cancel) { errorMessage = nil }
+            } message: {
+                Text(errorMessage ?? "Unknown error")
+            }
+            .task {
+                if menu.items.isEmpty { await menu.fetchItems() }
+                openOnStarredSection()
+            }
+        }
+    }
+
+    // MARK: - Register
+
+    private var registerView: some View {
+        Group {
+            if sizeClass == .compact {
+                // No room for a side panel on a phone — the ticket stays a bar.
+                VStack(spacing: 0) {
+                    dishArea
+                    chargeBar
+                }
+            } else {
+                HStack(spacing: 0) {
+                    dishArea
+                    Divider()
+                    orderPanel.frame(width: 340)
+                }
+            }
+        }
+        .sheet(isPresented: $showCharge) { chargeSheet }
+        .sheet(item: $pickerItem) { variantSheet($0) }
+    }
+
+    // MARK: - Dish area
+
+    private var dishArea: some View {
+        VStack(spacing: 0) {
+            categoryChips
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 18) {
+                    let shown = splitShown
+                    if !shown.starred.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            Label("FAVOURITES", systemImage: "star.fill")
+                                .font(.caption).fontWeight(.heavy)
+                                .foregroundColor(gold)
+                            tileGrid(shown.starred)
+                        }
+                    }
+                    if !shown.rest.isEmpty {
+                        VStack(alignment: .leading, spacing: 10) {
+                            if !shown.starred.isEmpty {
+                                Text("EVERYTHING ELSE")
+                                    .font(.caption).fontWeight(.heavy)
+                                    .foregroundColor(.secondary)
+                            }
+                            tileGrid(shown.rest)
+                        }
+                    }
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 14)
+            }
+            .background(Color(.systemGroupedBackground))
+            .searchable(text: $searchText, prompt: "Search dishes")
+        }
+    }
+
+    private func tileGrid(_ items: [MenuItem]) -> some View {
+        LazyVGrid(columns: gridColumns, spacing: isPhone ? 10 : 14) {
+            ForEach(items) { item in dishTile(item) }
+        }
+    }
+
+    private var isPhone: Bool { sizeClass == .compact }
+
+    /// Two square tiles across on a phone. `.adaptive(minimum: 190)` resolved to
+    /// a single column on a 390pt screen, which is why every card was full width.
+    private var gridColumns: [GridItem] {
+        isPhone
+            ? [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
+            : [GridItem(.adaptive(minimum: 190), spacing: 14)]
+    }
+
+    /// A dropdown, not a row of chips. The chip row needed a long-press to star
+    /// a section, and a gesture attached to a Button hands the whole interaction
+    /// to the recogniser — taps stopped landing twice running. A Menu has no
+    /// custom gesture code to get in the way, and it fits a phone besides.
+    private var categoryChips: some View {
+        HStack(spacing: 10) {
+            Menu {
+                Button { category = nil } label: {
+                    Label("All", systemImage: category == nil ? "checkmark" : "square.grid.2x2")
+                }
+                Button { category = "favorites" } label: {
+                    Label("Favourites", systemImage: category == "favorites" ? "checkmark" : "star")
+                }
+                Divider()
+                ForEach(orderedCategories) { group in
+                    Button {
+                        category = group.name
+                    } label: {
+                        Label(
+                            "\(isFavoriteCategory(group.name) ? "★ " : "")\(group.icon) \(group.name)",
+                            systemImage: category == group.name ? "checkmark" : ""
+                        )
+                    }
+                }
+            } label: {
+                HStack(spacing: 6) {
+                    if currentSectionIsStarred {
+                        Image(systemName: "star.fill").font(.caption2).foregroundColor(gold)
+                    }
+                    Text(currentSectionLabel)
+                        .font(.subheadline).fontWeight(.semibold)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.down").font(.caption2)
+                }
+                .foregroundColor(.primary)
+                .padding(.horizontal, 14).padding(.vertical, 8)
+                .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
+            }
+
+            // Stars whatever section is showing — the pinning that used to need
+            // a long-press on the chip.
+            if let name = category, name != "favorites" {
+                Button {
+                    withAnimation(.spring(duration: 0.25)) { toggleFavoriteCategory(name) }
+                } label: {
+                    Image(systemName: isFavoriteCategory(name) ? "star.fill" : "star")
+                        .font(.subheadline)
+                        .foregroundColor(isFavoriteCategory(name) ? gold : .secondary)
+                        .frame(width: 34, height: 34)
+                        .background(Circle().fill(Color(.secondarySystemGroupedBackground)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isFavoriteCategory(name) ? "Unstar \(name)" : "Star \(name)")
+            }
+
+            Spacer()
+        }
+        .padding(.horizontal)
+        .padding(.vertical, 10)
+        .background(.regularMaterial)
+    }
+
+    private var currentSectionLabel: String {
+        guard let category else { return "All items" }
+        if category == "favorites" { return "Favourites" }
+        guard let group = menu.categories.first(where: { $0.name == category }) else { return category }
+        return "\(group.icon) \(group.name)"
+    }
+
+    private var currentSectionIsStarred: Bool {
+        guard let category, category != "favorites" else { return false }
+        return isFavoriteCategory(category)
+    }
+
+    /// Every dish the chips and the search box leave visible.
+    private var shownItems: [MenuItem] {
+        let all = visibleGroups.flatMap(\.items)
+        if category == "favorites" { return all.filter(isFavorite) }
+        if let category { return visibleGroups.first { $0.name == category }?.items ?? [] }
+        return all
+    }
+
+    private var splitShown: (starred: [MenuItem], rest: [MenuItem]) {
+        // The Favourites chip is already only favourites — no point splitting it again.
+        if category == "favorites" { return (shownItems, []) }
+        return split(shownItems)
+    }
+
+    // MARK: - Dish tile
+
+    @ViewBuilder
+    private func dishTile(_ item: MenuItem) -> some View {
+        let options = variants(for: item)
+        let multi = options.count > 1
+        let count = totalQty(of: item)
+        let low = options.map(\.price).min() ?? item.price
+        let accent: Color = (!multi && options[0].isTray) ? .purple : gold
+
+        Button {
+            if multi {
+                pickerItem = item
+            } else {
+                withAnimation(.spring(duration: 0.25)) { ring(item, options[0]) }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack(alignment: .topTrailing) {
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(LinearGradient(
+                            colors: [gold.opacity(0.28), gold.opacity(0.12)],
+                            startPoint: .top, endPoint: .bottom
+                        ))
+                        .frame(maxWidth: .infinity, maxHeight: isPhone ? .infinity : 74)
+                        .frame(height: isPhone ? nil : 74)
+                        .overlay(
+                            Text(String(item.name.prefix(1)).uppercased())
+                                .font(.system(size: isPhone ? 22 : 26, weight: .bold, design: .rounded))
+                                .foregroundColor(accent)
+                        )
+                    Button {
+                        toggleFavorite(item)
+                    } label: {
+                        Image(systemName: isFavorite(item) ? "star.fill" : "star")
+                            .font(.caption)
+                            .foregroundColor(isFavorite(item) ? gold : Color(.tertiaryLabel))
+                            .frame(width: 28, height: 28)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+                .padding(.bottom, 10)
+
+                Text(item.name)
+                    .font(isPhone ? .caption : .subheadline).fontWeight(.semibold)
+                    .foregroundColor(.primary)
+                    .lineLimit(2)
+                    .minimumScaleFactor(0.85)
+                    .multilineTextAlignment(.leading)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if multi {
+                    Text("\(options.count) sizes")
+                        .font(.caption2).foregroundColor(.secondary)
+                        .padding(.top, 2)
+                }
+
+                HStack(alignment: .bottom, spacing: 4) {
+                    if multi {
+                        Text("from").font(.caption2).fontWeight(.semibold)
+                            .foregroundColor(.secondary)
+                    }
+                    Text(String(format: "$%.2f", low))
+                        .font(.subheadline).fontWeight(.bold)
+                        .foregroundColor(accent)
+                    Spacer()
+                    ZStack {
+                        Circle()
+                            .fill(count > 0 ? accent : Color.primary)
+                            .frame(width: 30, height: 30)
+                        if count > 0 {
+                            Text("\(count)")
+                                .font(.caption).fontWeight(.heavy).foregroundColor(.white)
+                        } else {
+                            Image(systemName: "plus")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundColor(Color(.systemBackground))
+                        }
+                    }
+                }
+                .padding(.top, 8)
+            }
+            .padding(isPhone ? 8 : 10)
+            .aspectRatio(isPhone ? 1 : nil, contentMode: .fit)
+            .background(RoundedRectangle(cornerRadius: 14).fill(Color(.secondarySystemGroupedBackground)))
+            .overlay(RoundedRectangle(cornerRadius: 14)
+                .strokeBorder(count > 0 ? accent.opacity(0.6) : .clear, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - Order panel (iPad)
+
+    private var orderPanel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Current Order")
+                .font(.title3).fontWeight(.semibold)
+                .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
+
+            HStack(spacing: 8) {
+                Image(systemName: "person.circle")
+                    .foregroundColor(.secondary)
+                Text("Walk-in").font(.subheadline)
+                Spacer()
+                if !lines.isEmpty {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.15)) { clearTicket() }
+                    } label: {
+                        Label(confirmClear ? "Tap to confirm" : "Clear", systemImage: "trash")
+                            .font(.caption2).fontWeight(.semibold)
+                            .foregroundColor(confirmClear ? .white : .red)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(confirmClear ? Color.red : Color.red.opacity(0.12)))
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.horizontal, 16)
+
+            Divider().padding(.vertical, 12)
+
+            if lines.isEmpty {
+                Spacer()
+                Text("Tap items to start an order.")
+                    .font(.subheadline).foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity)
+                Spacer()
+            } else {
+                ScrollView {
+                    VStack(spacing: 10) {
+                        ForEach(lines) { line in ticketRow(line) }
+                    }
+                    .padding(.horizontal, 16)
+                }
+            }
+
+            customAmountControl
+
+            VStack(spacing: 8) {
+                Divider()
+                HStack {
+                    Text("Subtotal").font(.subheadline).foregroundColor(.secondary)
+                    Spacer()
+                    Text(String(format: "$%.2f", total))
+                        .font(.subheadline).monospacedDigit()
+                }
+                HStack {
+                    Text("Total").font(.headline)
+                    Spacer()
+                    Text(String(format: "$%.2f", total))
+                        .font(.headline).fontWeight(.bold).monospacedDigit()
+                        .contentTransition(.numericText())
+                }
+                Button { showCharge = true } label: {
+                    Text("Continue")
+                        .fontWeight(.semibold)
+                        .foregroundColor(Color(.systemBackground))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 14)
+                        .background(RoundedRectangle(cornerRadius: 12)
+                            .fill(lines.isEmpty ? Color(.tertiaryLabel) : Color.primary))
+                }
+                .buttonStyle(.plain)
+                .disabled(lines.isEmpty)
+                .padding(.top, 4)
+            }
+            .padding(.horizontal, 16).padding(.bottom, 16)
+            .animation(.spring(duration: 0.3), value: total)
+        }
+        .background(Color(.systemBackground))
+        .sensoryFeedback(.impact(weight: .light), trigger: itemCount)
+    }
+
+    private func ticketRow(_ line: Line) -> some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(line.name).font(.subheadline).lineLimit(2)
+                Text(String(format: "$%.2f", line.price))
+                    .font(.caption2).foregroundColor(.secondary)
+            }
+            Spacer()
+            HStack(spacing: 12) {
+                Button {
+                    withAnimation(.spring(duration: 0.2)) { bump(line, by: -1) }
+                } label: {
+                    Image(systemName: "minus.circle.fill")
+                        .font(.title3).foregroundColor(.secondary)
+                }
+                .buttonStyle(.plain)
+                Text("\(line.quantity)")
+                    .font(.subheadline).fontWeight(.semibold).monospacedDigit()
+                    .frame(minWidth: 18)
+                Button {
+                    withAnimation(.spring(duration: 0.2)) { bump(line, by: 1) }
+                } label: {
+                    Image(systemName: "plus.circle.fill")
+                        .font(.title3).foregroundColor(gold)
+                }
+                .buttonStyle(.plain)
+            }
+            Text(String(format: "$%.2f", line.price * Double(line.quantity)))
+                .font(.subheadline).fontWeight(.semibold).monospacedDigit()
+                .frame(minWidth: 62, alignment: .trailing)
+        }
+    }
+
+    private func bump(_ line: Line, by delta: Int) {
+        guard let idx = lines.firstIndex(where: { $0.id == line.id }) else { return }
+        lines[idx].quantity += delta
+        if lines[idx].quantity <= 0 { lines.remove(at: idx) }
+    }
+
+    @ViewBuilder
+    private var customAmountControl: some View {
+        if showCustomAmount {
+            VStack(spacing: 8) {
+                HStack(spacing: 8) {
+                    TextField("Name", text: $customName)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("$", text: $customPrice)
+                        .textFieldStyle(.roundedBorder)
+                        .keyboardType(.numbersAndPunctuation)
+                        .frame(width: 76)
+                    Button(action: addCustomAmount) {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.title2).foregroundColor(gold)
+                    }
+                    .buttonStyle(.plain)
+                }
+                Button("Cancel") {
+                    showCustomAmount = false
+                    customName = ""; customPrice = ""
+                }
+                .font(.caption).foregroundColor(.secondary)
+            }
+            .padding(.horizontal, 16).padding(.vertical, 10)
+        } else {
+            Button { showCustomAmount = true } label: {
+                Text("+ Custom amount")
+                    .font(.subheadline).foregroundColor(gold)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+        }
+    }
+
+    private func addCustomAmount() {
+        guard let price = Double(customPrice),
+              !customName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        lines.append(Line(key: "custom-\(UUID().uuidString)",
+                          name: customName.trimmingCharacters(in: .whitespaces),
+                          price: (price * 100).rounded() / 100,
+                          quantity: 1))
+        customName = ""; customPrice = ""
+        showCustomAmount = false
+    }
+
+    private var visibleGroups: [MenuService.CategoryGroup] {
+        menu.categories.compactMap { group in
+            let items = group.items.filter {
+                $0.isAvailable && (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
+            }
+            guard !items.isEmpty else { return nil }
+            var g = group
+            g.items = items
+            return g
+        }
+    }
+
+    private var favoriteCategories: Set<String> {
+        Set(favoriteCategoriesRaw.split(separator: "\u{1F}").map(String.init))
+    }
+
+    private func isFavoriteCategory(_ name: String) -> Bool {
+        favoriteCategories.contains(name)
+    }
+
+    private func toggleFavoriteCategory(_ name: String) {
+        var next = favoriteCategories
+        if next.contains(name) { next.remove(name) } else { next.insert(name) }
+        // Unit separator, not a comma: "Entrées & Curries" is a section name and
+        // commas are fair game inside one.
+        favoriteCategoriesRaw = next.sorted().joined(separator: "\u{1F}")
+    }
+
+    /// Open on a starred section instead of All: the section you star is the one
+    /// you ring from all day, and All means scrolling past everything else first.
+    /// With more than one starred, the earliest in menu order wins.
+    private func openOnStarredSection() {
+        guard !didPickOpeningCategory else { return }
+        // The menu arrives asynchronously; without it there is nothing to match.
+        guard !menu.categories.isEmpty else { return }
+        didPickOpeningCategory = true
+        guard category == nil,
+              let opening = orderedCategories.first(where: { isFavoriteCategory($0.name) })
+        else { return }
+        category = opening.name
+    }
+
+    /// Starred sections first, otherwise the menu's own order.
+    private var orderedCategories: [MenuService.CategoryGroup] {
+        let favs = favoriteCategories
+        return menu.categories.sorted { a, b in
+            let aFav = favs.contains(a.name), bFav = favs.contains(b.name)
+            if aFav != bFav { return aFav }
+            return false
+        }
+    }
+
+    private var favorites: Set<String> {
+        Set(favoritesRaw.split(separator: ",").map(String.init))
+    }
+
+    private func isFavorite(_ item: MenuItem) -> Bool {
+        favorites.contains(item.id.uuidString)
+    }
+
+    private func toggleFavorite(_ item: MenuItem) {
+        var next = favorites
+        let key = item.id.uuidString
+        if next.contains(key) { next.remove(key) } else { next.insert(key) }
+        favoritesRaw = next.sorted().joined(separator: ",")
+    }
+
+    /// Starred dishes ride at the top of whatever is on screen.
+    private func split(_ items: [MenuItem]) -> (starred: [MenuItem], rest: [MenuItem]) {
+        (items.filter(isFavorite), items.filter { !isFavorite($0) })
+    }
+
+    /// Two taps rather than a blocking confirm — a modal stalls the register.
+    private func clearTicket() {
+        guard !lines.isEmpty else { return }
+        if !confirmClear {
+            confirmClear = true
+            Task {
+                try? await Task.sleep(nanoseconds: 3_000_000_000)
+                confirmClear = false
+            }
+            return
+        }
+        lines = []
+        confirmClear = false
+    }
+
+    private func variants(for item: MenuItem) -> [Variant] {
+        var out: [Variant] = []
+        for opt in item.options ?? [] {
+            out.append(Variant(key: "opt:\(opt.name)", chip: opt.name,
+                               lineName: "\(item.name) - \(opt.name)", price: opt.price,
+                               isTray: "\(opt.name) \(item.name)".localizedCaseInsensitiveContains("tray")))
+        }
+        for tray in item.trayOptions ?? [] {
+            out.append(Variant(key: "tray:\(tray.name):\(tray.label)",
+                               chip: tray.name == item.name ? tray.label : tray.name,
+                               lineName: "\(tray.name) (\(tray.label))", price: tray.price, isTray: true))
+        }
+        if out.isEmpty {
+            out.append(Variant(key: "base", chip: "", lineName: item.name, price: item.price,
+                               isTray: item.name.localizedCaseInsensitiveContains("tray")))
+        }
+        return out
+    }
+
+    /// How many of this dish are on the ticket, whatever size — one number per tile.
+    private func totalQty(of item: MenuItem) -> Int {
+        lines.filter { $0.key.hasPrefix("\(item.id):") }.reduce(0) { $0 + $1.quantity }
+    }
+
+    private func qty(of item: MenuItem, key: String) -> Int {
+        lines.first { $0.key == "\(item.id):\(key)" }?.quantity ?? 0
+    }
+
+    private func ring(_ item: MenuItem, _ variant: Variant) {
+        let key = "\(item.id):\(variant.key)"
+        if let idx = lines.firstIndex(where: { $0.key == key }) {
+            lines[idx].quantity += 1
+        } else {
+            lines.append(Line(key: key, name: variant.lineName, price: variant.price, quantity: 1))
+        }
+    }
+
+    @ViewBuilder
+    private func dishCard(_ item: MenuItem) -> some View {
+        let options = variants(for: item)
+        let multi = options.count > 1
+        let count = totalQty(of: item)
+        let low = options.map(\.price).min() ?? item.price
+        let accent: Color = (!multi && options[0].isTray) ? .purple : gold
+
+        Button {
+            if multi {
+                pickerItem = item
+            } else {
+                withAnimation(.spring(duration: 0.25)) { ring(item, options[0]) }
+            }
+        } label: {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Button {
+                        toggleFavorite(item)
+                    } label: {
+                        Image(systemName: isFavorite(item) ? "star.fill" : "star")
+                            .font(.caption)
+                            .foregroundColor(isFavorite(item) ? gold : Color(.tertiaryLabel))
+                            .frame(width: 26, height: 26)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+
+                    Text(item.name).font(.subheadline).fontWeight(.semibold)
+                        .foregroundColor(.primary)
+                    Spacer()
+                    if count > 0 {
+                        Text("\(count)")
+                            .font(.caption).fontWeight(.heavy).foregroundColor(.white)
+                            .frame(minWidth: 22, minHeight: 22)
+                            .background(Circle().fill(accent))
+                    }
+                    HStack(spacing: 2) {
+                        if multi {
+                            Text("from").font(.caption2).fontWeight(.semibold)
+                                .foregroundColor(.secondary)
+                        }
+                        Text(String(format: "$%.2f", low))
+                            .font(.subheadline).fontWeight(.bold).foregroundColor(accent)
+                    }
+                }
+                if multi {
+                    Text("\(options.count) sizes")
+                        .font(.caption2).fontWeight(.medium).foregroundColor(.secondary)
+                }
+            }
+            .padding(12)
+            .background(RoundedRectangle(cornerRadius: 12).fill(Color(.secondarySystemGroupedBackground)))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(count > 0 ? accent.opacity(0.6) : .clear, lineWidth: 1.5))
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// Full-width rows, 64pt tall — impossible to mis-hit, and it stays up so a
+    /// mela run of eight chicken biryani is eight taps rather than eight reopens.
+    private func variantSheet(_ item: MenuItem) -> some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(variants(for: item)) { opt in
+                        let count = qty(of: item, key: opt.key)
+                        // Tapping the row rings it and closes: one dish, one
+                        // tap, back to the grid. The circle rings without
+                        // closing, so a mela run of eight is eight taps in
+                        // place rather than eight reopens.
+                        Button {
+                            withAnimation(.spring(duration: 0.2)) { ring(item, opt) }
+                            UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                            pickerItem = nil
+                        } label: {
+                            HStack(spacing: 12) {
+                                Text(opt.chip.isEmpty ? item.name : opt.chip)
+                                    .font(.body).fontWeight(.semibold)
+                                    .foregroundColor(.primary)
+                                    .multilineTextAlignment(.leading)
+                                Spacer(minLength: 8)
+                                Text(String(format: "$%.2f", opt.price))
+                                    .font(.title3).fontWeight(.bold)
+                                    .foregroundColor(opt.isTray ? .purple : .primary)
+                                Button {
+                                    withAnimation(.spring(duration: 0.2)) { ring(item, opt) }
+                                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                                } label: {
+                                    Group {
+                                        if count > 0 {
+                                            Text("\(count)").font(.subheadline).fontWeight(.heavy)
+                                        } else {
+                                            Image(systemName: "plus").font(.subheadline.bold())
+                                        }
+                                    }
+                                    .foregroundColor(.white)
+                                    .frame(width: 44, height: 44)
+                                    .background(Circle().fill(Color.primary).frame(width: 34, height: 34))
+                                    .contentShape(Circle())
+                                }
+                                .buttonStyle(.plain)
+                            }
+                            .padding(.horizontal, 16)
+                            .frame(maxWidth: .infinity, minHeight: 64, alignment: .leading)
+                            .background(RoundedRectangle(cornerRadius: 14)
+                                .fill(count > 0 ? gold.opacity(0.14) : Color(.secondarySystemGroupedBackground)))
+                            .overlay(RoundedRectangle(cornerRadius: 14)
+                                .strokeBorder(count > 0 ? gold : Color(.separator),
+                                              lineWidth: count > 0 ? 2 : 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle(item.name)
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaInset(edge: .top) {
+                Text("Tap to add  ·  + to keep adding")
+                    .font(.caption2).foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 6)
+                    .background(Color(.systemGroupedBackground))
+            }
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { pickerItem = nil }.fontWeight(.semibold)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    private var chargeBar: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(spacing: 8) {
+                    Text("\(itemCount) item\(itemCount == 1 ? "" : "s")")
+                        .font(.caption).foregroundColor(.secondary)
+                    if !lines.isEmpty {
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.15)) { clearTicket() }
+                        } label: {
+                            Label(confirmClear ? "Tap to confirm" : "Clear", systemImage: "trash")
+                                .font(.caption2).fontWeight(.semibold)
+                                .foregroundColor(confirmClear ? .white : .red)
+                                .padding(.horizontal, 8).padding(.vertical, 3)
+                                .background(Capsule().fill(confirmClear ? Color.red : Color.red.opacity(0.12)))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                Text(String(format: "$%.2f", total))
+                    .font(.title2).fontWeight(.heavy).foregroundColor(gold)
+                    .monospacedDigit()
+                    .contentTransition(.numericText())
+            }
+            .animation(.spring(duration: 0.3), value: total)
+            Spacer()
+            Button { showCharge = true } label: {
+                Text(String(format: "Charge $%.2f", total))
+                    .fontWeight(.bold).foregroundColor(.white)
+                    .padding(.horizontal, 22).padding(.vertical, 13)
+                    .background(Capsule().fill(lines.isEmpty ? Color(.tertiaryLabel) : Color.green))
+            }
+            .buttonStyle(.plain)
+            .disabled(lines.isEmpty)
+        }
+        .padding(.horizontal).padding(.vertical, 12)
+        .background(.regularMaterial)
+        .sensoryFeedback(.impact(weight: .light), trigger: itemCount)
+    }
+
+    // MARK: - Charge sheet
+
+    private var chargeSheet: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    ForEach(lines) { line in
+                        HStack {
+                            Text("\(line.quantity)× \(line.name)").font(.subheadline)
+                            Spacer()
+                            Text(String(format: "$%.2f", line.price * Double(line.quantity)))
+                                .font(.subheadline).monospacedDigit()
+                        }
+                    }
+                    HStack {
+                        Text("Total").fontWeight(.bold)
+                        Spacer()
+                        Text(String(format: "$%.2f", total))
+                            .fontWeight(.heavy).foregroundColor(gold).monospacedDigit()
+                    }
+                }
+
+                Section("PAYMENT METHOD") {
+                    Picker("Method", selection: $method) {
+                        ForEach(methods, id: \.0) { id, label in Text(label).tag(id) }
+                    }
+                    .pickerStyle(.segmented)
+                }
+
+                if method != "cash" {
+                    Section {
+                        if let image = qrImage(for: method) {
+                            VStack(spacing: 8) {
+                                Text("CUSTOMER SCANS TO PAY \(String(format: "$%.2f", total))")
+                                    .font(.caption2).fontWeight(.bold).foregroundColor(.secondary)
+                                Image(uiImage: image)
+                                    .resizable().scaledToFit()
+                                    .frame(maxWidth: 260)
+                                    .cornerRadius(12)
+                            }
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                        } else {
+                            Label("No \(method) QR yet — add it in the Payments tab",
+                                  systemImage: "qrcode")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    }
+                }
+
+                if method == "cash" {
+                    Section("CASH RECEIVED") {
+                        TextField("0.00", text: $tenderedText)
+                            .keyboardType(.decimalPad)
+                            .font(.title2.weight(.bold))
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 8) {
+                                Button("Exact") { tenderedText = String(format: "%.2f", total) }
+                                ForEach(quickAmounts, id: \.self) { amt in
+                                    Button(String(format: "$%.0f", amt)) {
+                                        tenderedText = String(format: "%.2f", amt)
+                                    }
+                                }
+                            }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.bordered)
+                        }
+                        if let change {
+                            HStack {
+                                Text(change >= 0 ? "Change" : "Short by").fontWeight(.bold)
+                                Spacer()
+                                Text(String(format: "$%.2f", abs(change)))
+                                    .fontWeight(.heavy).monospacedDigit()
+                                    .foregroundColor(change >= 0 ? .orange : .red)
+                            }
+                        }
+                    }
+                }
+
+                Section {
+                    Button {
+                        charge()
+                    } label: {
+                        HStack {
+                            Spacer()
+                            if isSaving { ProgressView().tint(.white) }
+                            else { Text(String(format: "Charge $%.2f · %@", total, method)).fontWeight(.bold) }
+                            Spacer()
+                        }
+                        .padding(.vertical, 6)
+                    }
+                    .listRowBackground(canCharge ? Color.green : Color(.tertiaryLabel))
+                    .foregroundColor(.white)
+                    .disabled(!canCharge)
+                }
+            }
+            .navigationTitle("Charge")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Back") { showCharge = false }
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    // MARK: - Done
+
+    private func doneView(_ done: (orderNumber: String, change: Double, method: String)) -> some View {
+        VStack(spacing: 16) {
+            Spacer()
+            Text("✅").font(.system(size: 72))
+            Text("Paid via \(done.method)")
+                .font(.title).fontWeight(.bold)
+            Text("Sale #\(done.orderNumber)").foregroundColor(.secondary)
+            if done.method == "cash" && done.change > 0 {
+                VStack(spacing: 4) {
+                    Text("CHANGE DUE")
+                        .font(.caption).fontWeight(.bold).foregroundColor(.orange)
+                    Text(String(format: "$%.2f", done.change))
+                        .font(.system(size: 54, weight: .black))
+                        .foregroundColor(.orange).monospacedDigit()
+                }
+                .padding(24)
+                .background(RoundedRectangle(cornerRadius: 20).fill(Color.orange.opacity(0.1)))
+            }
+            Spacer()
+            Button {
+                lines = []; tenderedText = ""; method = "cash"; self.done = nil
+            } label: {
+                Label("New sale", systemImage: "arrow.counterclockwise")
+                    .fontWeight(.bold).foregroundColor(.white)
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 16)
+                    .background(gold)
+                    .cornerRadius(16)
+            }
+            .buttonStyle(.plain)
+            .padding(.horizontal)
+            .padding(.bottom, 12)
+        }
+    }
+
+    private func qrImage(for method: String) -> UIImage? {
+        let data = method == "venmo" ? venmoQRData : zelleQRData
+        return data.isEmpty ? nil : UIImage(data: data)
+    }
+
+    // MARK: - End of day
+
+    private var endOfDaySheet: some View {
+        let todays = todaysOrders()
+        let paid = todays.filter { $0.paymentStatus == "paid" }
+        let unpaid = todays.filter { $0.paymentStatus != "paid" && $0.status != "cancelled" }
+        func sum(_ list: [Order]) -> Double {
+            ((list.reduce(0) { $0 + $1.total }) * 100).rounded() / 100
+        }
+        func byMethod(_ m: String) -> [Order] {
+            paid.filter { ($0.paymentMethod ?? "cash") == m }
+        }
+
+        return NavigationStack {
+            List {
+                Section {
+                    VStack(spacing: 4) {
+                        Text("COLLECTED TODAY")
+                            .font(.caption2).fontWeight(.bold).foregroundColor(gold)
+                        Text(String(format: "$%.2f", sum(paid)))
+                            .font(.system(size: 42, weight: .black))
+                            .foregroundColor(gold).monospacedDigit()
+                        Text("\(paid.count) paid order\(paid.count == 1 ? "" : "s")")
+                            .font(.caption).foregroundColor(.secondary)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 8)
+                }
+
+                Section("BY METHOD") {
+                    ForEach(["cash", "venmo", "zelle"], id: \.self) { m in
+                        let list = byMethod(m)
+                        HStack {
+                            Text("\(m == "cash" ? "💵" : m == "venmo" ? "💙" : "💜") \(m.capitalized)")
+                            Text("· \(list.count)").foregroundColor(.secondary)
+                            Spacer()
+                            Text(String(format: "$%.2f", sum(list)))
+                                .fontWeight(.bold).monospacedDigit()
+                        }
+                    }
+                }
+
+                if !unpaid.isEmpty {
+                    Section {
+                        HStack {
+                            Text("Still owed (\(unpaid.count) unpaid)")
+                                .foregroundColor(.orange)
+                            Spacer()
+                            Text(String(format: "$%.2f", sum(unpaid)))
+                                .fontWeight(.bold).foregroundColor(.orange).monospacedDigit()
+                        }
+                    }
+                }
+            }
+            .navigationTitle("End of Day")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { showEOD = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    /// Orders created today, test orders excluded.
+    private func todaysOrders() -> [Order] {
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        let isoPlain = ISO8601DateFormatter()
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        return service.orders.filter { order in
+            guard order.isTest != true else { return false }
+            let created = iso.date(from: order.createdAt) ?? isoPlain.date(from: order.createdAt)
+            guard let created else { return false }
+            return created >= startOfDay
+        }
+    }
+
+    /// Reads a label printed for a stall: "OK|<name>|<price>". Sticking a label
+    /// on each box at a mela turns it into a price tag — scan to ring it up.
+    private func ringUpScanned(_ code: String) {
+        let parts = code.components(separatedBy: "|")
+        guard parts.count >= 3, parts[0] == "OK", let price = Double(parts[2]) else {
+            flashScan("Not one of our labels")
+            return
+        }
+        let name = parts[1]
+        let key = "scan:\(name):\(price)"
+        withAnimation(.spring(duration: 0.25)) {
+            if let idx = lines.firstIndex(where: { $0.key == key }) {
+                lines[idx].quantity += 1
+            } else {
+                lines.append(Line(key: key, name: name, price: price, quantity: 1))
+            }
+        }
+        flashScan("+1 \(name)")
+    }
+
+    private func flashScan(_ message: String) {
+        withAnimation { scanToast = message }
+        Task {
+            try? await Task.sleep(nanoseconds: 1_400_000_000)
+            withAnimation { scanToast = nil }
+        }
+    }
+
+    private func charge() {
+        isSaving = true
+        let now = Date()
+        let dateFmt = DateFormatter()
+        dateFmt.locale = Locale(identifier: "en_US_POSIX")
+        dateFmt.dateFormat = "yyyy-MM-dd"
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "en_US_POSIX")
+        timeFmt.dateFormat = "HH:mm"
+        let items = lines.map {
+            OrderItem(name: $0.name, quantity: $0.quantity, price: $0.price, specialInstructions: nil)
+        }
+        let changeDue = method == "cash" ? max(0, change ?? 0) : 0
+
+        Task {
+            do {
+                let order = try await service.createOrder(
+                    customerName: "Walk-in",
+                    customerPhone: "",
+                    customerEmail: "",
+                    items: items,
+                    subtotal: subtotal,
+                    tax: tax,
+                    total: total,
+                    pickupDate: dateFmt.string(from: now),
+                    pickupTime: timeFmt.string(from: now),
+                    specialRequests: nil,
+                    status: "completed",
+                    paymentMethod: method,
+                    paymentStatus: "paid"
+                )
+                isSaving = false
+                showCharge = false
+                done = (order.orderNumber, changeDue, method)
+            } catch {
+                errorMessage = error.localizedDescription
+                isSaving = false
+            }
+        }
+    }
+}
