@@ -14,6 +14,7 @@ struct CashPaymentView: View {
     @State private var recorded = false
     @State private var receiptData: (order: Order, paid: Double, change: Double, method: String)?
     @State private var showReceipt = false
+    @State private var recordError: String?
 
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
     private let quickAmounts: [Double] = [10, 20, 50, 100]
@@ -98,6 +99,14 @@ struct CashPaymentView: View {
         }
         .sheet(isPresented: $showOrderPicker) {
             OrderPickerSheet(orders: activeOrders, selectedOrder: $selectedOrder, isPresented: $showOrderPicker)
+        }
+        .alert("Payment Not Recorded", isPresented: Binding(
+            get: { recordError != nil },
+            set: { if !$0 { recordError = nil } }
+        )) {
+            Button("OK", role: .cancel) { recordError = nil }
+        } message: {
+            Text(recordError ?? "Unknown error")
         }
     }
 
@@ -302,7 +311,14 @@ struct CashPaymentView: View {
         let chg = isCash ? (change ?? 0) : 0
         isRecording = true
         Task {
-            try? await service.updatePaymentStatus(orderId: order.id, method: paymentMethod)
+            do {
+                try await service.updatePaymentStatus(orderId: order.id, method: paymentMethod)
+            } catch {
+                // Never show a receipt for a payment the database didn't accept.
+                isRecording = false
+                recordError = error.localizedDescription
+                return
+            }
             isRecording = false
             recorded = true
             receiptData = (order: order, paid: paid, change: chg, method: paymentMethod)

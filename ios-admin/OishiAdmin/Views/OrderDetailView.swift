@@ -10,6 +10,11 @@ struct OrderDetailView: View {
     @State private var isUpdatingFlags = false
     @State private var showDeleteConfirm = false
     @State private var showReversePayConfirm = false
+    @State private var showInvoice = false
+    @State private var showPrintLabels = false
+    @State private var showEditOrder = false
+    @State private var actionError: String?
+    @State private var isUpdatingTax = false
     @Environment(\.dismiss) private var dismiss
 
     private let statuses = ["pending", "confirmed", "preparing", "ready", "completed", "cancelled"]
@@ -147,6 +152,22 @@ struct OrderDetailView: View {
 
                 // Payment section
                 if currentOrder.paymentStatus != "paid" {
+                    // Share invoice (pre-payment)
+                    Button { showInvoice = true } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "doc.text").font(.title3)
+                            Text("Share Invoice").fontWeight(.medium)
+                            Spacer()
+                            Image(systemName: "square.and.arrow.up").font(.caption).opacity(0.7)
+                        }
+                        .foregroundColor(gold)
+                        .padding()
+                        .background(gold.opacity(0.1))
+                        .cornerRadius(12)
+                        .overlay(RoundedRectangle(cornerRadius: 12).stroke(gold.opacity(0.3), lineWidth: 1))
+                    }
+                    .buttonStyle(.plain)
+
                     Button { showCashPayment = true } label: {
                         HStack(spacing: 12) {
                             Image(systemName: "dollarsign.circle.fill").font(.title2)
@@ -183,6 +204,12 @@ struct OrderDetailView: View {
                     .cornerRadius(12)
                 }
 
+                // Tax — only shown on older orders that still carry it; new
+                // orders are written with tax 0 since taxes were removed
+                if (currentOrder.tax ?? 0) > 0 {
+                    taxRow
+                }
+
                 // Delete button — test orders only
                 if currentOrder.isTest == true {
                     Button(role: .destructive) {
@@ -205,16 +232,53 @@ struct OrderDetailView: View {
         }
         .navigationTitle("Order Detail")
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .navigationBarTrailing) {
+                HStack(spacing: 16) {
+                    Button { showEditOrder = true } label: {
+                        Image(systemName: "pencil.circle")
+                            .foregroundColor(gold)
+                    }
+                    Button { showPrintLabels = true } label: {
+                        Image(systemName: "printer")
+                            .foregroundColor(gold)
+                    }
+                }
+            }
+        }
+        .sheet(isPresented: $showEditOrder) {
+            EditOrderView(order: currentOrder).environmentObject(service)
+        }
+        .sheet(isPresented: $showPrintLabels) {
+            LabelPrintView(order: currentOrder)
+        }
         .sheet(isPresented: $showCashPayment) {
             CashPaymentView(preSelectedOrder: currentOrder)
         }
+        .sheet(isPresented: $showInvoice) {
+            InvoiceView(order: currentOrder, onDone: { showInvoice = false })
+        }
         .alert("Reverse Payment?", isPresented: $showReversePayConfirm) {
             Button("Reverse", role: .destructive) {
-                Task { try? await service.reversePayment(orderId: currentOrder.id) }
+                Task {
+                    do {
+                        try await service.reversePayment(orderId: currentOrder.id)
+                    } catch {
+                        actionError = error.localizedDescription
+                    }
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This will mark order #\(currentOrder.orderNumber) as unpaid. You can re-record it afterwards.")
+        }
+        .alert("Couldn't Save Change", isPresented: Binding(
+            get: { actionError != nil },
+            set: { if !$0 { actionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { actionError = nil }
+        } message: {
+            Text(actionError ?? "Unknown error")
         }
         .alert("Delete Test Order?", isPresented: $showDeleteConfirm) {
             Button("Delete", role: .destructive) {
@@ -292,6 +356,53 @@ struct OrderDetailView: View {
         }
     }
 
+    private var taxRow: some View {
+        let isExempt = (currentOrder.tax ?? 0) == 0
+        return HStack(spacing: 10) {
+            Image(systemName: "percent")
+                .foregroundColor(isExempt ? .green : .secondary)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(isExempt ? "Tax exempt" : String(format: "Tax $%.2f", currentOrder.tax ?? 0))
+                    .font(.subheadline).fontWeight(.medium)
+                Text(isExempt ? "Total is the subtotal only" : "6.25% on $\(String(format: "%.2f", SupabaseService.subtotal(of: currentOrder)))")
+                    .font(.caption).foregroundColor(.secondary)
+            }
+            Spacer()
+            if isUpdatingTax {
+                ProgressView()
+            } else {
+                Button {
+                    toggleTax(exempt: !isExempt)
+                } label: {
+                    Text(isExempt ? "Reapply" : "Remove tax")
+                        .font(.caption).fontWeight(.semibold)
+                        .foregroundColor(isExempt ? .green : .orange)
+                        .padding(.horizontal, 10).padding(.vertical, 6)
+                        .background((isExempt ? Color.green : Color.orange).opacity(0.12))
+                        .clipShape(Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+
+    private func toggleTax(exempt: Bool) {
+        guard !isUpdatingTax else { return }
+        isUpdatingTax = true
+        Task {
+            do {
+                try await service.setTaxExempt(order: currentOrder, exempt: exempt)
+            } catch {
+                actionError = error.localizedDescription
+            }
+            isUpdatingTax = false
+        }
+    }
+
     private func statusButton(_ s: String) -> some View {
         let isCurrent = currentOrder.status == s
         let color = statusColor(s)
@@ -300,7 +411,11 @@ struct OrderDetailView: View {
             guard !isUpdating else { return }
             isUpdating = true
             Task {
-                try? await service.updateStatus(orderId: currentOrder.id, status: s)
+                do {
+                    try await service.updateStatus(orderId: currentOrder.id, status: s)
+                } catch {
+                    actionError = error.localizedDescription
+                }
                 isUpdating = false
             }
         } label: {
@@ -342,7 +457,11 @@ struct OrderDetailView: View {
         guard !isUpdatingFlags else { return }
         isUpdatingFlags = true
         Task {
-            try? await service.updateOrderFlags(orderId: currentOrder.id, isTest: isTest, isVip: isVip)
+            do {
+                try await service.updateOrderFlags(orderId: currentOrder.id, isTest: isTest, isVip: isVip)
+            } catch {
+                actionError = error.localizedDescription
+            }
             isUpdatingFlags = false
         }
     }

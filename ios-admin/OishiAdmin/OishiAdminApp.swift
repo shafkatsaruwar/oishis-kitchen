@@ -12,24 +12,16 @@ struct OishiAdminApp: App {
 
     var body: some Scene {
         WindowGroup {
-            TabView {
-                OrderListView()
-                    .tabItem { Label("Orders", systemImage: "list.clipboard.fill") }
-                    .badge(service.pendingCount > 0 ? service.pendingCount : 0)
-
-                CalendarView()
-                    .tabItem { Label("Calendar", systemImage: "calendar") }
-
-                GroceryListView()
-                    .tabItem { Label("Grocery", systemImage: "cart.fill") }
-
-                MenuView()
-                    .tabItem { Label("Menu", systemImage: "fork.knife") }
-
-                PaymentsView()
-                    .tabItem { Label("Payments", systemImage: "qrcode") }
+            // Opens on the register, not on Orders — see AdminShellView.
+            AdminShellView()
+                .environmentObject(service)
+            .task { await service.restoreSession() }
+            .fullScreenCover(isPresented: Binding(
+                get: { service.authChecked && !service.isSignedIn },
+                set: { _ in }
+            )) {
+                AdminLoginView().environmentObject(service)
             }
-            .environmentObject(service)
         }
         .onChange(of: scenePhase) { _, phase in
             switch phase {

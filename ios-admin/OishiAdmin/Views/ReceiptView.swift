@@ -31,28 +31,77 @@ struct ReceiptView: View {
                 Button("Done") { onDone() }
             }
             ToolbarItem(placement: .primaryAction) {
-                Button { shareReceipt() } label: {
+                Button { shareContent(ReceiptContent(order: order, amountPaid: amountPaid, change: change, paymentMethod: paymentMethod)) } label: {
                     Label("Share", systemImage: "square.and.arrow.up").foregroundColor(gold)
                 }
             }
         }
     }
+}
 
-    @MainActor
-    private func shareReceipt() {
-        let renderer = ImageRenderer(
-            content: ReceiptContent(order: order, amountPaid: amountPaid, change: change, paymentMethod: paymentMethod)
-                .padding(28)
-                .background(Color(.systemGroupedBackground))
-                .frame(width: 380)
-        )
-        renderer.scale = 3.0
-        guard let image = renderer.uiImage else { return }
-        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-              let root = scene.windows.first(where: { $0.isKeyWindow })?.rootViewController else { return }
-        let vc = UIActivityViewController(activityItems: [image], applicationActivities: nil)
-        root.present(vc, animated: true)
+// MARK: - Invoice View (share before payment)
+
+struct InvoiceView: View {
+    let order: Order
+    let onDone: () -> Void
+
+    private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                ReceiptContent(order: order, amountPaid: 0, change: 0, paymentMethod: "", isInvoice: true)
+                    .padding()
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("Invoice")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Done") { onDone() }
+                }
+                ToolbarItem(placement: .primaryAction) {
+                    Button {
+                        shareContent(ReceiptContent(order: order, amountPaid: 0, change: 0, paymentMethod: "", isInvoice: true))
+                    } label: {
+                        Label("Share", systemImage: "square.and.arrow.up").foregroundColor(gold)
+                    }
+                }
+            }
+        }
     }
+}
+
+// MARK: - Share helper
+
+@MainActor
+func shareContent<V: View>(_ content: V) {
+    let renderer = ImageRenderer(
+        content: content
+            .padding(28)
+            .background(Color(.systemGroupedBackground))
+            .frame(width: 380)
+    )
+    renderer.scale = 3.0
+    guard let image = renderer.uiImage else { return }
+
+    let vc = UIActivityViewController(activityItems: [image], applicationActivities: nil)
+
+    guard let windowScene = UIApplication.shared.connectedScenes
+        .compactMap({ $0 as? UIWindowScene })
+        .first(where: { $0.activationState == .foregroundActive }),
+          let rootVC = windowScene.keyWindow?.rootViewController else { return }
+
+    var topVC = rootVC
+    while let presented = topVC.presentedViewController { topVC = presented }
+
+    if let popover = vc.popoverPresentationController {
+        popover.sourceView = topVC.view
+        popover.sourceRect = CGRect(x: topVC.view.bounds.midX, y: topVC.view.bounds.midY, width: 0, height: 0)
+        popover.permittedArrowDirections = []
+    }
+
+    topVC.present(vc, animated: true)
 }
 
 // MARK: - Receipt card
@@ -62,15 +111,17 @@ struct ReceiptContent: View {
     let amountPaid: Double
     let change: Double
     let paymentMethod: String
+    let isInvoice: Bool
 
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
     private var isCash: Bool { paymentMethod == "cash" }
 
-    init(order: Order, amountPaid: Double, change: Double, paymentMethod: String = "cash") {
+    init(order: Order, amountPaid: Double, change: Double, paymentMethod: String = "cash", isInvoice: Bool = false) {
         self.order = order
         self.amountPaid = amountPaid
         self.change = change
         self.paymentMethod = paymentMethod
+        self.isInvoice = isInvoice
     }
 
     private var dateString: String {
@@ -99,7 +150,11 @@ struct ReceiptContent: View {
 
             // Header
             VStack(spacing: 6) {
-                Text("🍛").font(.system(size: 44))
+                Image("OishiLogo")
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: 64, height: 64)
+                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 Text("Oishi's Kitchen")
                     .font(.custom("Georgia", size: 22)).bold().foregroundColor(gold)
                 Text("Homemade Bangladeshi Food")
@@ -141,33 +196,56 @@ struct ReceiptContent: View {
 
             dash
 
-            // Payment section
+            // Payment / Amount Due section
             VStack(spacing: 10) {
-                row(label: "Order Total", value: order.total)
-
-                if isCash {
-                    row(label: "Cash Received", value: amountPaid)
+                if isInvoice {
                     Rectangle().fill(Color(.separator)).frame(height: 1)
                     HStack {
-                        Text(change > 0 ? "Change Due" : "Exact Change ✓")
-                            .font(.headline).bold()
+                        Text("Amount Due").font(.headline).bold()
                         Spacer()
-                        if change > 0 {
-                            Text("$\(change, specifier: "%.2f")")
-                                .font(.title3).bold().foregroundColor(.orange).monospacedDigit()
-                        } else {
-                            Text("$0.00")
-                                .font(.title3).bold().foregroundColor(.green).monospacedDigit()
+                        Text("$\(order.total, specifier: "%.2f")")
+                            .font(.title2).bold().foregroundColor(gold).monospacedDigit()
+                    }
+                    if let date = order.pickupDate {
+                        HStack {
+                            Text("Pickup").font(.subheadline).foregroundColor(.secondary)
+                            Spacer()
+                            Text(date).font(.subheadline).foregroundColor(.secondary)
+                            if let time = order.pickupTime {
+                                Text("· \(time)").font(.subheadline).foregroundColor(.secondary)
+                            }
                         }
                     }
+                    Text("You can pay via Cash (preferred), Venmo or Zelle.")
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.top, 2)
                 } else {
-                    Rectangle().fill(Color(.separator)).frame(height: 1)
-                    HStack {
-                        Text("Paid via \(methodLabel)")
-                            .font(.headline).bold()
-                        Spacer()
-                        Text("\(methodEmoji) ✓")
-                            .font(.title3)
+                    row(label: "Order Total", value: order.total)
+
+                    if isCash {
+                        row(label: "Cash Received", value: amountPaid)
+                        Rectangle().fill(Color(.separator)).frame(height: 1)
+                        HStack {
+                            Text(change > 0 ? "Change Due" : "Exact Change ✓")
+                                .font(.headline).bold()
+                            Spacer()
+                            if change > 0 {
+                                Text("$\(change, specifier: "%.2f")")
+                                    .font(.title3).bold().foregroundColor(.orange).monospacedDigit()
+                            } else {
+                                Text("$0.00")
+                                    .font(.title3).bold().foregroundColor(.green).monospacedDigit()
+                            }
+                        }
+                    } else {
+                        Rectangle().fill(Color(.separator)).frame(height: 1)
+                        HStack {
+                            Text("Paid via \(methodLabel)").font(.headline).bold()
+                            Spacer()
+                            Text("\(methodEmoji) ✓").font(.title3)
+                        }
                     }
                 }
             }
@@ -178,7 +256,7 @@ struct ReceiptContent: View {
             // Footer
             VStack(spacing: 4) {
                 Text("Thank you! ♥").font(.subheadline).bold().foregroundColor(gold)
-                Text("Payment received via \(methodLabel)")
+                Text(isInvoice ? "Oishi's Kitchen · Homemade Bangladeshi Food" : "Payment received via \(methodLabel)")
                     .font(.caption).foregroundColor(.secondary)
             }
             .frame(maxWidth: .infinity).padding(.vertical, 20)

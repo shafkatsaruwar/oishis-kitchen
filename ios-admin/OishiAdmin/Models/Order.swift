@@ -11,6 +11,10 @@ struct Order: Codable, Identifiable {
     let items: [OrderItem]
     let specialRequests: String?
     var status: String
+    /// Optional: orders written before these columns were populated omit them,
+    /// so the subtotal falls back to summing the line items.
+    var subtotal: Double?
+    var tax: Double?
     let total: Double
     var paymentStatus: String?
     var paymentMethod: String?
@@ -29,6 +33,8 @@ struct Order: Codable, Identifiable {
         case items
         case specialRequests = "special_requests"
         case status
+        case subtotal
+        case tax
         case total
         case paymentStatus = "payment_status"
         case paymentMethod = "payment_method"
