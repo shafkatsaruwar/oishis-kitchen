@@ -98,6 +98,7 @@ struct OrderListView: View {
                 }
             }
             .navigationTitle("Orders")
+            .adminBackButton()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     HStack(spacing: 12) {

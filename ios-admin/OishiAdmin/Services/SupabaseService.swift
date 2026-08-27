@@ -746,6 +746,112 @@ class SupabaseService: ObservableObject {
         groceryItems.removeAll { $0.is_checked }
     }
 
+    // MARK: - Dev test data
+
+    /// Everything this creates carries the tag so removeTestData can find it
+    /// again. Orders use the is_test column the orders list already filters on.
+    static let testTag = "[TEST]"
+
+    /// Debug builds and TestFlight, never an App Store release. TestFlight is
+    /// included deliberately — that is where this app actually gets tested, and
+    /// a seeder only present under ⌘R would be no use there.
+    static var showsDevTools: Bool {
+        #if DEBUG
+        return true
+        #else
+        return Bundle.main.appStoreReceiptURL?.lastPathComponent == "sandboxReceipt"
+        #endif
+    }
+
+    /// One order, one dish, three grocery lines — enough to have something on
+    /// every screen. Writes to the live database, since there is only one.
+    func seedTestData() async throws -> String {
+        let tag = Self.testTag
+        let now = Date()
+        let dateFmt = DateFormatter()
+        dateFmt.locale = Locale(identifier: "en_US_POSIX")
+        dateFmt.dateFormat = "yyyy-MM-dd"
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "en_US_POSIX")
+        timeFmt.dateFormat = "HH:mm"
+
+        // 1. An order, flagged so the orders list can hide it.
+        struct SeedOrder: Encodable {
+            let order_number: String
+            let customer_name: String
+            let customer_email: String
+            let customer_phone: String
+            let items: [OrderItem]
+            let subtotal: Double
+            let tax: Double
+            let total: Double
+            let pickup_date: String
+            let pickup_time: String
+            let status: String
+            let payment_method: String
+            let payment_status: String
+            let is_test: Bool
+        }
+        let orderItems = [OrderItem(name: "\(tag) Chicken Biryani", quantity: 2,
+                                    price: 12.0, specialInstructions: nil)]
+        try await client.from("orders").insert(SeedOrder(
+            order_number: Self.generateOrderNumber(),
+            customer_name: "\(tag) Test Customer",
+            customer_email: "",
+            customer_phone: "5550000000",
+            items: orderItems,
+            subtotal: 24.0, tax: 0, total: 24.0,
+            pickup_date: dateFmt.string(from: now),
+            pickup_time: timeFmt.string(from: now),
+            status: "pending",
+            payment_method: "cash",
+            payment_status: "unpaid",
+            is_test: true
+        )).execute()
+
+        // 2. A dish, in whatever section already exists so it does not invent one.
+        if MenuService.shared.items.isEmpty { await MenuService.shared.fetchItems() }
+        let category = MenuService.shared.categories.first?.name ?? "\(tag) Section"
+        let draft = MenuItem(
+            id: UUID(), category: category, categoryIcon: "🍽️", categoryOrder: 0,
+            name: "\(tag) Sample Dish", description: "Seeded by dev tools.",
+            price: 1.0, spiceLevel: 0, options: nil, trayOptions: nil,
+            minQty: 1, isAvailable: true, displayOrder: 0
+        )
+        _ = try await MenuService.shared.createItem(draft)
+
+        // 3. Grocery lines across two shops, priced, so the grouping and the
+        //    per-shop totals actually have something to add up.
+        struct SeedGrocery: Encodable {
+            let name: String
+            let quantity: String?
+            let price: Double?
+            let store: String?
+        }
+        try await client.from("grocery_items").insert([
+            SeedGrocery(name: "\(tag) Basmati rice", quantity: "20lbs", price: 24.99, store: "Bangla Market"),
+            SeedGrocery(name: "\(tag) Ginger paste", quantity: "2", price: 6.50, store: "Bangla Market"),
+            SeedGrocery(name: "\(tag) Napkins", quantity: "1 box", price: 12.00, store: "Costco")
+        ]).execute()
+
+        await fetchOrders()
+        await fetchGroceryItems()
+        return "Seeded 1 order, 1 dish, 3 grocery items"
+    }
+
+    /// Removes exactly what seedTestData created, by tag and by is_test.
+    func removeTestData() async throws -> String {
+        try await client.from("orders").delete().eq("is_test", value: true).execute()
+        try await client.from("menu_items").delete()
+            .like("name", pattern: "\(Self.testTag)%").execute()
+        try await client.from("grocery_items").delete()
+            .like("name", pattern: "\(Self.testTag)%").execute()
+        await fetchOrders()
+        await fetchGroceryItems()
+        await MenuService.shared.fetchItems()
+        return "Removed the test data"
+    }
+
     func stopListening() {
         refreshTimer?.invalidate()
         refreshTimer = nil

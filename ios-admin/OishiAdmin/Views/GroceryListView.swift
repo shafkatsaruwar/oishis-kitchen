@@ -150,6 +150,7 @@ struct GroceryListView: View {
                 inputBar
             }
             .navigationTitle("Grocery List")
+            .adminBackButton()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button { showPantry = true } label: {

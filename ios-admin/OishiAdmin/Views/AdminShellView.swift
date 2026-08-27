@@ -11,6 +11,8 @@ struct AdminShellView: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var section: Section?
     @State private var showSections = false
+    @State private var devBusy = false
+    @State private var devToast: String?
 
     enum Section: String, Identifiable, CaseIterable {
         case orders, calendar, menu, ingredients, grocery, todo, reviews, payments
@@ -54,7 +56,7 @@ struct AdminShellView: View {
                 POSView(onMenu: { showSections = true })
                     .fullScreenCover(item: $section) { chosen in
                         destination(for: chosen)
-                            .safeAreaInset(edge: .top) { backBar }
+                            .environment(\.adminBack, { section = nil })
                             .environmentObject(service)
                     }
             } else {
@@ -84,6 +86,64 @@ struct AdminShellView: View {
             }
         }
         .sheet(isPresented: $showSections) { sectionList }
+        .overlay(alignment: .bottom) {
+            if let devToast {
+                Text(devToast)
+                    .font(.subheadline).fontWeight(.semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(Capsule().fill(Color.green))
+                    .padding(.bottom, 40)
+                    .transition(.move(edge: .bottom).combined(with: .opacity))
+            }
+        }
+    }
+
+    // MARK: - Dev tools
+
+    /// Seed and remove, as two plain buttons. Not one button that toggles: a
+    /// control that deletes on the second tap is a control that deletes by
+    /// accident. Debug and TestFlight only — never an App Store build.
+    @ViewBuilder
+    private var devButtons: some View {
+        VStack(spacing: 2) {
+            Button {
+                runDev { try await service.seedTestData() }
+            } label: {
+                Image(systemName: "hammer.fill")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundColor(devBusy ? .secondary : gold)
+                    .frame(width: 46, height: 34)
+                    .contentShape(Rectangle())
+            }
+            .disabled(devBusy)
+            .accessibilityLabel("Seed test data")
+
+            Button {
+                runDev { try await service.removeTestData() }
+            } label: {
+                Image(systemName: "trash")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundColor(devBusy ? .secondary : .red.opacity(0.8))
+                    .frame(width: 46, height: 28)
+                    .contentShape(Rectangle())
+            }
+            .disabled(devBusy)
+            .accessibilityLabel("Remove test data")
+        }
+    }
+
+    private func runDev(_ work: @escaping () async throws -> String) {
+        devBusy = true
+        Task {
+            let message: String
+            do { message = try await work() }
+            catch { message = error.localizedDescription }
+            devBusy = false
+            withAnimation { devToast = message }
+            try? await Task.sleep(nanoseconds: 2_500_000_000)
+            withAnimation { devToast = nil }
+        }
     }
 
     // MARK: - Rail
@@ -100,6 +160,10 @@ struct AdminShellView: View {
             ForEach(Section.allCases) { railButton($0) }
 
             Spacer(minLength: 0)
+
+            if SupabaseService.showsDevTools {
+                devButtons
+            }
 
             Button {
                 Task { await service.signOut() }
@@ -183,6 +247,28 @@ struct AdminShellView: View {
                 }
             }
             .navigationTitle("Go to")
+            .safeAreaInset(edge: .bottom) {
+                if SupabaseService.showsDevTools {
+                    HStack(spacing: 10) {
+                        Button {
+                            showSections = false
+                            runDev { try await service.seedTestData() }
+                        } label: {
+                            Label("Seed test data", systemImage: "hammer.fill")
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        Spacer()
+                        Button(role: .destructive) {
+                            showSections = false
+                            runDev { try await service.removeTestData() }
+                        } label: {
+                            Label("Remove", systemImage: "trash").font(.subheadline)
+                        }
+                    }
+                    .padding(.horizontal, 20).padding(.vertical, 12)
+                    .background(.bar)
+                }
+            }
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -194,21 +280,6 @@ struct AdminShellView: View {
     }
 
     // MARK: - Sections
-
-    private var backBar: some View {
-        HStack {
-            Button {
-                section = nil
-            } label: {
-                Label("Register", systemImage: "chevron.left")
-                    .font(.subheadline.weight(.semibold))
-            }
-            Spacer()
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-    }
 
     @ViewBuilder
     private func destination(for section: Section) -> some View {
@@ -223,4 +294,48 @@ struct AdminShellView: View {
         case .payments: PaymentsView()
         }
     }
+}
+
+// MARK: - Back to the register
+
+/// The way back out of a section, carried in the environment so each section
+/// can put it in its *own* navigation bar.
+///
+/// The shell used to stack a separate bar above the section instead. That bar
+/// sat on top of the section's own navigation bar and hid whatever was in its
+/// toolbar — the Add Item button on Menu, the phone-order button on Orders.
+/// One bar per screen, and no overlap to get wrong.
+private struct AdminBackKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var adminBack: (() -> Void)? {
+        get { self[AdminBackKey.self] }
+        set { self[AdminBackKey.self] = newValue }
+    }
+}
+
+struct AdminBackButton: ViewModifier {
+    @Environment(\.adminBack) private var back
+
+    func body(content: Content) -> some View {
+        content.toolbar {
+            if let back {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(action: back) {
+                        Label("Register", systemImage: "chevron.left")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                }
+            }
+        }
+    }
+}
+
+extension View {
+    /// Adds the back-to-register button when the shell provided one — which it
+    /// does on a phone, where a section arrives as a cover. On iPad the rail is
+    /// the way back and nothing is provided, so nothing is added.
+    func adminBackButton() -> some View { modifier(AdminBackButton()) }
 }

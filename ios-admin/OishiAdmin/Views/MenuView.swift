@@ -33,6 +33,20 @@ struct MenuView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else {
                     List {
+                        // In the body, not only the toolbar: on a phone a section
+                        // opens as a cover whose back bar sits over its navigation
+                        // bar, so a toolbar-only Add is unreachable there. The web
+                        // puts Add Item in the page body for the same reason.
+                        Section {
+                            Button {
+                                newItem = MenuView.blankDraft()
+                            } label: {
+                                Label("Add Item", systemImage: "plus.circle.fill")
+                                    .font(.body.weight(.semibold))
+                                    .foregroundColor(gold)
+                            }
+                        }
+
                         ForEach(menuService.categories) { cat in
                             Section {
                                 if expanded.contains(cat.name) {
@@ -80,6 +94,7 @@ struct MenuView: View {
                 }
             }
             .navigationTitle("Menu")
+            .adminBackButton()
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
