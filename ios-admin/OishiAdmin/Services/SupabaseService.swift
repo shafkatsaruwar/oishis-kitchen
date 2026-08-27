@@ -13,6 +13,9 @@ class SupabaseService: ObservableObject {
     @Published var orders: [Order] = []
     @Published var groceryItems: [GroceryItem] = []
     @Published var todos: [TodoItem] = []
+    /// Sales rung while the insert could not reach Supabase. Kept on disk so a
+    /// crash, a force-quit or a flat battery does not take the day's takings.
+    @Published private(set) var pendingSales: [QueuedSale] = []
     /// True when the tasks table is missing — an empty list and an absent table
     /// look identical otherwise, and only one of them is fixed by running SQL.
     @Published var todosUnavailable = false
@@ -393,6 +396,7 @@ class SupabaseService: ObservableObject {
         // Every scene `.active` calls this; without invalidating first, each
         // foreground added another 30s timer on top of the last.
         refreshTimer?.invalidate()
+        Task { await flushPendingSales() }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
             Task { await self?.fetchOrders() }
         }
@@ -744,6 +748,145 @@ class SupabaseService: ObservableObject {
             .eq("is_checked", value: true)
             .execute()
         groceryItems.removeAll { $0.is_checked }
+    }
+
+    // MARK: - Offline sales
+
+    /// A sale exactly as it will be inserted. order_number is generated on the
+    /// device, so a queued sale already has the number printed on the receipt
+    /// and syncing later does not change it.
+    struct QueuedSale: Codable, Identifiable {
+        var id: String { order_number }
+        let order_number: String
+        let customer_name: String
+        let customer_email: String
+        let customer_phone: String
+        let items: [OrderItem]
+        let subtotal: Double
+        let tax: Double
+        let total: Double
+        let pickup_date: String
+        let pickup_time: String
+        let special_requests: String?
+        let status: String
+        let payment_method: String
+        let payment_status: String
+        let rungAt: Date
+    }
+
+    private static var queueURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("pending-sales.json")
+    }
+
+    func loadPendingSales() {
+        guard let data = try? Data(contentsOf: Self.queueURL),
+              let queued = try? JSONDecoder().decode([QueuedSale].self, from: data)
+        else { return }
+        pendingSales = queued
+    }
+
+    private func writeQueue() {
+        guard let data = try? JSONEncoder().encode(pendingSales) else { return }
+        try? data.write(to: Self.queueURL, options: .atomic)
+    }
+
+    /// Rings a counter sale. Returns whether it reached the server; either way
+    /// the sale is kept, because at a stall a failed insert must not mean a
+    /// customer who has paid and has no order.
+    func recordSale(
+        items: [OrderItem],
+        subtotal: Double,
+        tax: Double,
+        total: Double,
+        pickupDate: String,
+        pickupTime: String,
+        paymentMethod: String
+    ) async -> (orderNumber: String, queued: Bool) {
+        let sale = QueuedSale(
+            order_number: Self.generateOrderNumber(),
+            customer_name: "Walk-in",
+            customer_email: "",
+            customer_phone: "",
+            items: items,
+            subtotal: subtotal,
+            tax: tax,
+            total: total,
+            pickup_date: pickupDate,
+            pickup_time: pickupTime,
+            special_requests: nil,
+            status: "completed",
+            payment_method: paymentMethod,
+            payment_status: "paid",
+            rungAt: Date()
+        )
+
+        do {
+            try await insert(sale)
+            await fetchOrders()
+            return (sale.order_number, false)
+        } catch {
+            pendingSales.append(sale)
+            writeQueue()
+            return (sale.order_number, true)
+        }
+    }
+
+    private func insert(_ sale: QueuedSale) async throws {
+        // rungAt is ours, not a column — send only what orders has.
+        struct Row: Encodable {
+            let order_number: String
+            let customer_name: String
+            let customer_email: String
+            let customer_phone: String
+            let items: [OrderItem]
+            let subtotal: Double
+            let tax: Double
+            let total: Double
+            let pickup_date: String
+            let pickup_time: String
+            let special_requests: String?
+            let status: String
+            let payment_method: String
+            let payment_status: String
+        }
+        try await client.from("orders").insert(Row(
+            order_number: sale.order_number,
+            customer_name: sale.customer_name,
+            customer_email: sale.customer_email,
+            customer_phone: sale.customer_phone,
+            items: sale.items,
+            subtotal: sale.subtotal,
+            tax: sale.tax,
+            total: sale.total,
+            pickup_date: sale.pickup_date,
+            pickup_time: sale.pickup_time,
+            special_requests: sale.special_requests,
+            status: sale.status,
+            payment_method: sale.payment_method,
+            payment_status: sale.payment_status
+        )).execute()
+    }
+
+    /// Retries the queue oldest first. Stops at the first failure so a dead
+    /// network does not burn through every sale re-failing.
+    @discardableResult
+    func flushPendingSales() async -> Int {
+        guard !pendingSales.isEmpty else { return 0 }
+        var synced = 0
+        while let next = pendingSales.first {
+            do {
+                try await insert(next)
+                pendingSales.removeFirst()
+                writeQueue()
+                synced += 1
+            } catch {
+                break
+            }
+        }
+        if synced > 0 { await fetchOrders() }
+        return synced
     }
 
     // MARK: - Dev test data

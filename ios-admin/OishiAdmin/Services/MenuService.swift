@@ -40,9 +40,41 @@ class MenuService: ObservableObject {
             }
     }
 
+    /// Where the last good menu is kept. A stall with no signal used to open to
+    /// an empty register — the menu was fetched on every launch and cached
+    /// nowhere, so no network meant no dishes and no till at all.
+    private static var cacheURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("menu-cache.json")
+    }
+
+    /// True when what is on screen came off the disk rather than the server, so
+    /// the register can say the prices might be stale.
+    @Published private(set) var isFromCache = false
+
+    /// Loads the cached menu straight away, before any network call. The fetch
+    /// still runs and overwrites this the moment it lands.
+    func loadCachedItems() {
+        guard items.isEmpty,
+              let data = try? Data(contentsOf: Self.cacheURL),
+              let cached = try? JSONDecoder().decode([MenuItem].self, from: data),
+              !cached.isEmpty
+        else { return }
+        items = cached
+        isFromCache = true
+    }
+
+    private func writeCache(_ items: [MenuItem]) {
+        guard let data = try? JSONEncoder().encode(items) else { return }
+        try? data.write(to: Self.cacheURL, options: .atomic)
+    }
+
     func fetchItems() async {
         isLoading = true
         errorMessage = nil
+        // Something to sell while the network is still being waited on.
+        loadCachedItems()
         do {
             let result: [MenuItem] = try await client
                 .from("menu_items")
@@ -52,8 +84,11 @@ class MenuService: ObservableObject {
                 .execute()
                 .value
             items = result
+            isFromCache = false
+            writeCache(result)
         } catch {
-            errorMessage = error.localizedDescription
+            // Keep whatever the cache gave us rather than blanking the register.
+            errorMessage = items.isEmpty ? error.localizedDescription : nil
         }
         isLoading = false
     }
@@ -87,6 +122,7 @@ class MenuService: ObservableObject {
         if let idx = items.firstIndex(where: { $0.id == item.id }) {
             items[idx] = item
         }
+        writeCache(items)
     }
 
     /// Add a dish. Mirrors the web's create in src/pages/AdminMenu.jsx: a new
@@ -142,6 +178,7 @@ class MenuService: ObservableObject {
         guard let created = rows.first else { throw SupabaseService.ServiceError.noRowsAffected }
         items.append(created)
         items.sort { ($0.categoryOrder, $0.displayOrder) < ($1.categoryOrder, $1.displayOrder) }
+        writeCache(items)
         return created
     }
 

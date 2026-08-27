@@ -158,7 +158,10 @@ struct POSView: View {
                 Text(errorMessage ?? "Unknown error")
             }
             .task {
+                menu.loadCachedItems()
+                service.loadPendingSales()
                 if menu.items.isEmpty { await menu.fetchItems() }
+                await service.flushPendingSales()
                 openOnStarredSection()
             }
         }
@@ -293,10 +296,39 @@ struct POSView: View {
             }
 
             Spacer()
+
+            offlineBadges
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
         .background(.regularMaterial)
+    }
+
+    /// Two things the counter must be able to see at a glance: whether the
+    /// prices came off the disk, and whether any takings have not reached the
+    /// server yet.
+    @ViewBuilder
+    private var offlineBadges: some View {
+        if menu.isFromCache {
+            Label("Offline menu", systemImage: "wifi.slash")
+                .font(.caption2).fontWeight(.semibold)
+                .foregroundColor(.orange)
+                .padding(.horizontal, 8).padding(.vertical, 4)
+                .background(Capsule().fill(Color.orange.opacity(0.14)))
+        }
+        if !service.pendingSales.isEmpty {
+            Button {
+                Task { await service.flushPendingSales() }
+            } label: {
+                Label("\(service.pendingSales.count) to sync", systemImage: "arrow.triangle.2.circlepath")
+                    .font(.caption2).fontWeight(.semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(Color.orange))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("\(service.pendingSales.count) sales waiting to sync. Tap to retry.")
+        }
     }
 
     private var currentSectionLabel: String {
@@ -1045,20 +1077,49 @@ struct POSView: View {
             paid.filter { ($0.paymentMethod ?? "cash") == m }
         }
 
+        // Sales still on the device are money in the box. Leaving them out of
+        // the headline would have the cash drawer disagree with the report.
+        let startOfDay = Calendar.current.startOfDay(for: Date())
+        let pending = service.pendingSales.filter { $0.rungAt >= startOfDay }
+        let pendingTotal = ((pending.reduce(0) { $0 + $1.total }) * 100).rounded() / 100
+
         return NavigationStack {
             List {
                 Section {
                     VStack(spacing: 4) {
                         Text("COLLECTED TODAY")
                             .font(.caption2).fontWeight(.bold).foregroundColor(gold)
-                        Text(String(format: "$%.2f", sum(paid)))
+                        Text(String(format: "$%.2f", sum(paid) + pendingTotal))
                             .font(.system(size: 42, weight: .black))
                             .foregroundColor(gold).monospacedDigit()
-                        Text("\(paid.count) paid order\(paid.count == 1 ? "" : "s")")
+                        Text("\(paid.count + pending.count) paid order\(paid.count + pending.count == 1 ? "" : "s")")
                             .font(.caption).foregroundColor(.secondary)
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)
+                }
+
+                if !pending.isEmpty {
+                    Section {
+                        HStack {
+                            Label("\(pending.count) not yet synced", systemImage: "wifi.slash")
+                                .font(.subheadline).foregroundColor(.orange)
+                            Spacer()
+                            Text(String(format: "$%.2f", pendingTotal))
+                                .font(.subheadline).fontWeight(.semibold)
+                                .foregroundColor(.orange).monospacedDigit()
+                        }
+                        Button {
+                            Task { await service.flushPendingSales() }
+                        } label: {
+                            Label("Retry now", systemImage: "arrow.triangle.2.circlepath")
+                                .font(.subheadline)
+                        }
+                    } header: {
+                        Text("ON THIS DEVICE")
+                    } footer: {
+                        Text("Counted in the total above. They reach the server when there is signal, and the by-method breakdown below excludes them until then.")
+                    }
                 }
 
                 Section("BY METHOD") {
@@ -1154,29 +1215,21 @@ struct POSView: View {
         let changeDue = method == "cash" ? max(0, change ?? 0) : 0
 
         Task {
-            do {
-                let order = try await service.createOrder(
-                    customerName: "Walk-in",
-                    customerPhone: "",
-                    customerEmail: "",
-                    items: items,
-                    subtotal: subtotal,
-                    tax: tax,
-                    total: total,
-                    pickupDate: dateFmt.string(from: now),
-                    pickupTime: timeFmt.string(from: now),
-                    specialRequests: nil,
-                    status: "completed",
-                    paymentMethod: method,
-                    paymentStatus: "paid"
-                )
-                isSaving = false
-                showCharge = false
-                done = (order.orderNumber, changeDue, method)
-            } catch {
-                errorMessage = error.localizedDescription
-                isSaving = false
-            }
+            // Never throws: a sale that cannot reach Supabase is kept on the
+            // device and synced later, because a customer who has paid must not
+            // be blocked by a field with no signal.
+            let result = await service.recordSale(
+                items: items,
+                subtotal: subtotal,
+                tax: tax,
+                total: total,
+                pickupDate: dateFmt.string(from: now),
+                pickupTime: timeFmt.string(from: now),
+                paymentMethod: method
+            )
+            isSaving = false
+            showCharge = false
+            done = (result.orderNumber, changeDue, method)
         }
     }
 }
