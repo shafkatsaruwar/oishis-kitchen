@@ -16,6 +16,12 @@ class SupabaseService: ObservableObject {
     /// Sales rung while the insert could not reach Supabase. Kept on disk so a
     /// crash, a force-quit or a flat battery does not take the day's takings.
     @Published private(set) var pendingSales: [QueuedSale] = []
+    /// Set by hand at the stall. Skips the network for sales entirely rather
+    /// than waiting for each one to fail — on a weak tower a failing insert can
+    /// hang for the best part of a minute, per customer.
+    @Published var offlineMode = UserDefaults.standard.bool(forKey: "posOfflineMode") {
+        didSet { UserDefaults.standard.set(offlineMode, forKey: "posOfflineMode") }
+    }
     /// True when the tasks table is missing — an empty list and an absent table
     /// look identical otherwise, and only one of them is fixed by running SQL.
     @Published var todosUnavailable = false
@@ -822,14 +828,38 @@ class SupabaseService: ObservableObject {
             rungAt: Date()
         )
 
+        // Deliberately offline: bank it without touching the network at all.
+        if offlineMode {
+            pendingSales.append(sale)
+            writeQueue()
+            return (sale.order_number, true)
+        }
+
         do {
-            try await insert(sale)
+            try await insertBeforeTheQueueForms(sale)
             await fetchOrders()
             return (sale.order_number, false)
         } catch {
             pendingSales.append(sale)
             writeQueue()
             return (sale.order_number, true)
+        }
+    }
+
+    private struct SaleTimedOut: Error {}
+
+    /// A sale gets a few seconds and no more. URLSession's own timeout is a
+    /// minute, which is a minute of the queue not moving while the customer
+    /// stands there — better to bank it and sync later.
+    private func insertBeforeTheQueueForms(_ sale: QueuedSale, seconds: Double = 6) async throws {
+        try await withThrowingTaskGroup(of: Void.self) { group in
+            group.addTask { try await self.insert(sale) }
+            group.addTask {
+                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                throw SaleTimedOut()
+            }
+            defer { group.cancelAll() }
+            try await group.next()
         }
     }
 
@@ -869,11 +899,19 @@ class SupabaseService: ObservableObject {
         )).execute()
     }
 
+    /// Back online and synced in one step, so there is no way to switch off and
+    /// forget the takings sitting on the device.
+    @discardableResult
+    func goOnline() async -> Int {
+        offlineMode = false
+        return await flushPendingSales()
+    }
+
     /// Retries the queue oldest first. Stops at the first failure so a dead
     /// network does not burn through every sale re-failing.
     @discardableResult
     func flushPendingSales() async -> Int {
-        guard !pendingSales.isEmpty else { return 0 }
+        guard !pendingSales.isEmpty, !offlineMode else { return 0 }
         var synced = 0
         while let next = pendingSales.first {
             do {

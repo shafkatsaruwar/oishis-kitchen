@@ -309,6 +309,33 @@ struct POSView: View {
     /// server yet.
     @ViewBuilder
     private var offlineBadges: some View {
+        // The switch, not just an indicator: on a weak tower every sale would
+        // otherwise wait out the timeout before being banked.
+        Button {
+            Task {
+                if service.offlineMode {
+                    await service.goOnline()
+                } else {
+                    service.offlineMode = true
+                }
+            }
+        } label: {
+            Label(
+                service.offlineMode ? "Offline" : "Online",
+                systemImage: service.offlineMode ? "wifi.slash" : "wifi"
+            )
+            .font(.caption2).fontWeight(.bold)
+            .foregroundColor(service.offlineMode ? .white : .secondary)
+            .padding(.horizontal, 10).padding(.vertical, 5)
+            .background(
+                Capsule().fill(service.offlineMode ? Color.orange : Color(.secondarySystemGroupedBackground))
+            )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(service.offlineMode
+            ? "Offline mode on. Tap to go back online and sync."
+            : "Online. Tap to take sales offline.")
+
         if menu.isFromCache {
             Label("Offline menu", systemImage: "wifi.slash")
                 .font(.caption2).fontWeight(.semibold)
