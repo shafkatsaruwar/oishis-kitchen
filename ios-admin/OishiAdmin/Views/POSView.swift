@@ -100,20 +100,26 @@ struct POSView: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if let onMenu {
+                    // A bare Button, not a Button inside an HStack: iOS 26 wraps
+                    // each toolbar item in its own control, and the wrapper took
+                    // the tap instead of the button. The pending count rides on
+                    // the label so there is still only one tappable thing.
                     ToolbarItem(placement: .navigationBarLeading) {
-                        HStack(spacing: 8) {
-                            Button(action: onMenu) {
-                                Label("Menu", systemImage: "line.3.horizontal")
-                                    .font(.subheadline.weight(.semibold))
-                            }
-                            if service.pendingCount > 0 {
-                                Text("\(service.pendingCount)")
-                                    .font(.caption2).fontWeight(.bold)
-                                    .foregroundColor(.white)
-                                    .frame(minWidth: 18, minHeight: 18)
-                                    .background(Circle().fill(Color.orange))
-                            }
+                        Button(action: onMenu) {
+                            Label("Menu", systemImage: "line.3.horizontal")
+                                .font(.subheadline.weight(.semibold))
+                                .overlay(alignment: .topTrailing) {
+                                    if service.pendingCount > 0 {
+                                        Text("\(service.pendingCount)")
+                                            .font(.system(size: 10, weight: .bold))
+                                            .foregroundColor(.white)
+                                            .padding(.horizontal, 4)
+                                            .background(Capsule().fill(Color.orange))
+                                            .offset(x: 10, y: -8)
+                                    }
+                                }
                         }
+                        .accessibilityLabel("Menu")
                     }
                 }
                 ToolbarItem(placement: .primaryAction) {

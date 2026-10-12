@@ -54,6 +54,10 @@ struct AdminShellView: View {
                 // No room for a rail on a phone — one button, one list, and a
                 // section arrives as a cover with its own way back.
                 POSView(onMenu: { showSections = true })
+                    // Presented here, not on the enclosing Group: the sheet has
+                    // to come from the same subtree as the button that asks for
+                    // it, or the toolbar tap goes nowhere.
+                    .sheet(isPresented: $showSections) { sectionList }
                     .fullScreenCover(item: $section) { chosen in
                         destination(for: chosen)
                             .environment(\.adminBack, { section = nil })
@@ -85,7 +89,6 @@ struct AdminShellView: View {
                 }
             }
         }
-        .sheet(isPresented: $showSections) { sectionList }
         .overlay(alignment: .bottom) {
             if let devToast {
                 Text(devToast)
