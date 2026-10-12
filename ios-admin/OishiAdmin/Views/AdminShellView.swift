@@ -13,6 +13,13 @@ struct AdminShellView: View {
     @State private var showSections = false
     @State private var devBusy = false
     @State private var devToast: String?
+    @State private var showSettings = false
+    /// Which screen the app opens on. Empty means the register, which stays the
+    /// default — a till that lands on Orders is a till you fight every service.
+    @AppStorage("homeSection") private var homeSectionRaw: String = ""
+    /// Applied once per launch. Without this, going back to the register would
+    /// bounce straight forward again on the next redraw.
+    @State private var didOpenOnHome = false
 
     enum Section: String, Identifiable, CaseIterable {
         case orders, calendar, menu, ingredients, grocery, todo, reviews, payments
@@ -89,6 +96,8 @@ struct AdminShellView: View {
                 }
             }
         }
+        .task { openOnHomeSection() }
+        .sheet(isPresented: $showSettings) { settingsSheet }
         .overlay(alignment: .bottom) {
             if let devToast {
                 Text(devToast)
@@ -164,6 +173,17 @@ struct AdminShellView: View {
 
             Spacer(minLength: 0)
 
+            Button {
+                showSettings = true
+            } label: {
+                Image(systemName: "gearshape")
+                    .font(.system(size: 17, weight: .medium))
+                    .foregroundColor(.secondary)
+                    .frame(width: 46, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Settings")
+
             if SupabaseService.showsDevTools {
                 devButtons
             }
@@ -215,6 +235,64 @@ struct AdminShellView: View {
         .accessibilityLabel(target?.label ?? "Register")
     }
 
+    // MARK: - Settings
+
+    private var homeSection: Section? { Section(rawValue: homeSectionRaw) }
+
+    private func openOnHomeSection() {
+        guard !didOpenOnHome else { return }
+        didOpenOnHome = true
+        guard let homeSection else { return }
+        section = homeSection
+    }
+
+    /// Choosing where to start. Everything stays reachable afterwards — this
+    /// changes the first screen, not the navigation.
+    private var settingsSheet: some View {
+        NavigationStack {
+            List {
+                SwiftUI.Section {
+                    Button {
+                        homeSectionRaw = ""
+                    } label: {
+                        homeRow(label: "Register", icon: "square.grid.2x2.fill", isOn: homeSection == nil)
+                    }
+                    ForEach(Section.allCases) { target in
+                        Button {
+                            homeSectionRaw = target.rawValue
+                        } label: {
+                            homeRow(label: target.label, icon: target.icon, isOn: homeSection == target)
+                        }
+                    }
+                } header: {
+                    Text("Opens on")
+                } footer: {
+                    Text("Takes effect next time the app starts. Everything stays reachable from the menu either way.")
+                }
+            }
+            .navigationTitle("Settings")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showSettings = false }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+
+    @ViewBuilder
+    private func homeRow(label: String, icon: String, isOn: Bool) -> some View {
+        HStack {
+            Label(label, systemImage: icon).foregroundColor(.primary)
+            Spacer()
+            if isOn {
+                Image(systemName: "checkmark").foregroundColor(gold).fontWeight(.semibold)
+            }
+        }
+        .contentShape(Rectangle())
+    }
+
     // MARK: - Compact (iPhone)
 
     /// The rail's contents as a sheet, for a phone that has no room for a rail.
@@ -247,6 +325,27 @@ struct AdminShellView: View {
                             }
                         }
                     }
+                }
+
+                SwiftUI.Section {
+                    Button {
+                        showSections = false
+                        // The sheets are siblings; let the first finish closing
+                        // before the second opens or neither appears.
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                            showSettings = true
+                        }
+                    } label: {
+                        HStack {
+                            Label("Settings", systemImage: "gearshape")
+                                .foregroundColor(.primary)
+                            Spacer()
+                            Text(homeSection?.label ?? "Register")
+                                .font(.subheadline).foregroundColor(.secondary)
+                        }
+                    }
+                } footer: {
+                    Text("Opens on \(homeSection?.label ?? "Register").")
                 }
             }
             .navigationTitle("Go to")
