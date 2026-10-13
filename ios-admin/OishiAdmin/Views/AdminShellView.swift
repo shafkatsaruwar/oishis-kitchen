@@ -9,7 +9,9 @@ import SwiftUI
 struct AdminShellView: View {
     @EnvironmentObject private var service: SupabaseService
     @Environment(\.horizontalSizeClass) private var sizeClass
-    @State private var section: Section?
+    /// What is on screen instead of home. nil means home itself, whatever the
+    /// user chose that to be.
+    @State private var presented: Screen?
     @State private var showSections = false
     @State private var devBusy = false
     @State private var devToast: String?
@@ -17,9 +19,7 @@ struct AdminShellView: View {
     /// Which screen the app opens on. Empty means the register, which stays the
     /// default — a till that lands on Orders is a till you fight every service.
     @AppStorage("homeSection") private var homeSectionRaw: String = ""
-    /// Applied once per launch. Without this, going back to the register would
-    /// bounce straight forward again on the next redraw.
-    @State private var didOpenOnHome = false
+
 
     enum Section: String, Identifiable, CaseIterable {
         case orders, calendar, menu, ingredients, grocery, todo, reviews, payments
@@ -53,6 +53,45 @@ struct AdminShellView: View {
         }
     }
 
+    /// The register is a destination like any other now. It used to be the root
+    /// with everything else layered over it, which is why every section had a
+    /// back arrow to it even when the user had chosen a different home.
+    enum Screen: Hashable, Identifiable {
+        case register
+        case section(Section)
+
+        var id: String {
+            switch self {
+            case .register: return "register"
+            case .section(let s): return s.rawValue
+            }
+        }
+        var label: String {
+            switch self {
+            case .register: return "Register"
+            case .section(let s): return s.label
+            }
+        }
+        var icon: String {
+            switch self {
+            case .register: return "square.grid.2x2.fill"
+            case .section(let s): return s.icon
+            }
+        }
+        /// nil for the register, which is the root view rather than an overlay.
+        var overlay: Section? {
+            if case .section(let s) = self { return s }
+            return nil
+        }
+    }
+
+    private var home: Screen {
+        guard let s = Section(rawValue: homeSectionRaw) else { return .register }
+        return .section(s)
+    }
+
+    private var current: Screen { presented ?? home }
+
     private let gold = Color(red: 0.85, green: 0.65, blue: 0.13)
 
     var body: some View {
@@ -65,9 +104,12 @@ struct AdminShellView: View {
                     // to come from the same subtree as the button that asks for
                     // it, or the toolbar tap goes nowhere.
                     .sheet(isPresented: $showSections) { sectionList }
-                    .fullScreenCover(item: $section) { chosen in
+                    .fullScreenCover(item: overlayBinding) { chosen in
                         destination(for: chosen)
-                            .environment(\.adminBack, { section = nil })
+                            // Only somewhere that is not home gets a way back,
+                            // and it goes to home rather than to the register.
+                            .environment(\.adminBack, current == home ? nil
+                                : AdminBackAction(title: home.label) { presented = nil })
                             .environmentObject(service)
                     }
             } else {
@@ -85,10 +127,10 @@ struct AdminShellView: View {
                     // a trip to Orders must not throw away a half-rung sale.
                     ZStack {
                         POSView()
-                        if let section {
-                            destination(for: section)
+                        if let overlay = current.overlay {
+                            destination(for: overlay)
                                 .environmentObject(service)
-                                .id(section)
+                                .id(overlay)
                                 .background(Color(.systemBackground))
                                 .transition(.opacity)
                         }
@@ -96,7 +138,6 @@ struct AdminShellView: View {
                 }
             }
         }
-        .task { openOnHomeSection() }
         .sheet(isPresented: $showSettings) { settingsSheet }
         .overlay(alignment: .bottom) {
             if let devToast {
@@ -207,18 +248,19 @@ struct AdminShellView: View {
     /// `nil` is the register itself — always the first stop, always highlighted.
     @ViewBuilder
     private func railButton(_ target: Section?) -> some View {
-        let isRegister = target == nil
+        let screen: Screen = target.map(Screen.section) ?? .register
+        let isCurrent = current == screen
         Button {
-            section = target
+            presented = screen
         } label: {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: target?.icon ?? "square.grid.2x2.fill")
                     .font(.system(size: 19, weight: .medium))
-                    .foregroundColor(isRegister ? .white : .secondary)
+                    .foregroundColor(isCurrent ? .white : .secondary)
                     .frame(width: 46, height: 46)
                     .background(
                         RoundedRectangle(cornerRadius: 12)
-                            .fill(isRegister ? gold : Color.clear)
+                            .fill(isCurrent ? gold : Color.clear)
                     )
                     .contentShape(Rectangle())
 
@@ -239,11 +281,14 @@ struct AdminShellView: View {
 
     private var homeSection: Section? { Section(rawValue: homeSectionRaw) }
 
-    private func openOnHomeSection() {
-        guard !didOpenOnHome else { return }
-        didOpenOnHome = true
-        guard let homeSection else { return }
-        section = homeSection
+    /// The cover shows whichever section is current. Home being a section means
+    /// the cover is up from launch with no way back, which is the point: it is
+    /// the home screen, not a page on top of one.
+    private var overlayBinding: Binding<Section?> {
+        Binding(
+            get: { current.overlay },
+            set: { presented = $0.map(Screen.section) ?? .register }
+        )
     }
 
     /// Choosing where to start. Everything stays reachable afterwards — this
@@ -254,12 +299,14 @@ struct AdminShellView: View {
                 SwiftUI.Section {
                     Button {
                         homeSectionRaw = ""
+                        presented = nil
                     } label: {
                         homeRow(label: "Register", icon: "square.grid.2x2.fill", isOn: homeSection == nil)
                     }
                     ForEach(Section.allCases) { target in
                         Button {
                             homeSectionRaw = target.rawValue
+                            presented = nil
                         } label: {
                             homeRow(label: target.label, icon: target.icon, isOn: homeSection == target)
                         }
@@ -267,7 +314,7 @@ struct AdminShellView: View {
                 } header: {
                     Text("Opens on")
                 } footer: {
-                    Text("Takes effect next time the app starts. Everything stays reachable from the menu either way.")
+                    Text("Applies straight away. Everything stays reachable from the menu, and the register is in that list like anywhere else.")
                 }
             }
             .navigationTitle("Settings")
@@ -301,20 +348,31 @@ struct AdminShellView: View {
         NavigationStack {
             List {
                 Button {
-                    section = nil
+                    presented = .register
                     showSections = false
                 } label: {
-                    Label("Register", systemImage: "square.grid.2x2.fill")
-                        .foregroundColor(.primary)
+                    HStack {
+                        Label("Register", systemImage: "square.grid.2x2.fill")
+                            .foregroundColor(.primary)
+                        if home == .register {
+                            Spacer()
+                            Image(systemName: "house.fill")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                    }
                 }
                 ForEach(Section.allCases) { target in
                     Button {
-                        section = target
+                        presented = .section(target)
                         showSections = false
                     } label: {
                         HStack {
                             Label(target.label, systemImage: target.icon)
                                 .foregroundColor(.primary)
+                            if home == .section(target) {
+                                Image(systemName: "house.fill")
+                                    .font(.caption).foregroundColor(.secondary)
+                            }
                             if target == .orders, service.pendingCount > 0 {
                                 Spacer()
                                 Text("\(service.pendingCount)")
@@ -407,12 +465,17 @@ struct AdminShellView: View {
 /// sat on top of the section's own navigation bar and hid whatever was in its
 /// toolbar — the Add Item button on Menu, the phone-order button on Orders.
 /// One bar per screen, and no overlap to get wrong.
+struct AdminBackAction {
+    let title: String
+    let perform: () -> Void
+}
+
 private struct AdminBackKey: EnvironmentKey {
-    static let defaultValue: (() -> Void)? = nil
+    static let defaultValue: AdminBackAction? = nil
 }
 
 extension EnvironmentValues {
-    var adminBack: (() -> Void)? {
+    var adminBack: AdminBackAction? {
         get { self[AdminBackKey.self] }
         set { self[AdminBackKey.self] = newValue }
     }
@@ -425,8 +488,8 @@ struct AdminBackButton: ViewModifier {
         content.toolbar {
             if let back {
                 ToolbarItem(placement: .navigationBarLeading) {
-                    Button(action: back) {
-                        Label("Register", systemImage: "chevron.left")
+                    Button(action: back.perform) {
+                        Label(back.title, systemImage: "chevron.left")
                             .font(.subheadline.weight(.semibold))
                     }
                 }
