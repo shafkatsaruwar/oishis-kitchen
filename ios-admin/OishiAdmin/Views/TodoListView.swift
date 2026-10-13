@@ -83,7 +83,7 @@ struct TodoListView: View {
                 inputBar
             }
             .navigationTitle("To-Do")
-            .adminBackButton()
+            .adminNavButtons()
             .sheet(item: $editing) { item in
                 TodoEditor(item: item) { newTitle, newDue in
                     Task { try? await service.updateTodo(item, title: newTitle, due: newDue) }

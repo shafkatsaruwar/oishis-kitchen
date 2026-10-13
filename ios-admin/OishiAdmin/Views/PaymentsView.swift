@@ -89,7 +89,7 @@ struct PaymentsView: View {
                 .padding()
             }
             .navigationTitle("Payments")
-            .adminBackButton()
+            .adminNavButtons()
             .navigationBarTitleDisplayMode(.large)
             .sheet(isPresented: $showCashPayment) {
                 CashPaymentView()

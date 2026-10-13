@@ -94,7 +94,7 @@ struct MenuView: View {
                 }
             }
             .navigationTitle("Menu")
-            .adminBackButton()
+            .adminNavButtons()
             .navigationBarTitleDisplayMode(.large)
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {

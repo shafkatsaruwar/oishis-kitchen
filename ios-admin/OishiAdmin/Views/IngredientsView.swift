@@ -124,7 +124,7 @@ struct IngredientsView: View {
                 }
             }
             .navigationTitle("Pantry")
-            .adminBackButton()
+            .adminNavButtons()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

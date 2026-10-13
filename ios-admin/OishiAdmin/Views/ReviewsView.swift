@@ -98,7 +98,7 @@ struct ReviewsView: View {
                 }
             }
             .navigationTitle("Reviews")
-            .adminBackButton()
+            .adminNavButtons()
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {

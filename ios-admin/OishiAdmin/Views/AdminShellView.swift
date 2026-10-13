@@ -110,6 +110,7 @@ struct AdminShellView: View {
                             // and it goes to home rather than to the register.
                             .environment(\.adminBack, current == home ? nil
                                 : AdminBackAction(title: home.label) { presented = nil })
+                            .environment(\.adminMenu, { showSections = true })
                             .environmentObject(service)
                     }
             } else {
@@ -474,18 +475,39 @@ private struct AdminBackKey: EnvironmentKey {
     static let defaultValue: AdminBackAction? = nil
 }
 
+/// Opens the Go to sheet. Provided on a phone only — the iPad has the rail.
+private struct AdminMenuKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
 extension EnvironmentValues {
     var adminBack: AdminBackAction? {
         get { self[AdminBackKey.self] }
         set { self[AdminBackKey.self] = newValue }
     }
+    var adminMenu: (() -> Void)? {
+        get { self[AdminMenuKey.self] }
+        set { self[AdminMenuKey.self] = newValue }
+    }
 }
 
-struct AdminBackButton: ViewModifier {
+struct AdminNavButtons: ViewModifier {
     @Environment(\.adminBack) private var back
+    @Environment(\.adminMenu) private var menu
 
     func body(content: Content) -> some View {
         content.toolbar {
+            // Separate items, never one wrapping both: iOS wraps each toolbar
+            // item in its own control and a wrapper swallows the tap.
+            if let menu {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button(action: menu) {
+                        Label("Menu", systemImage: "line.3.horizontal")
+                            .font(.subheadline.weight(.semibold))
+                    }
+                    .accessibilityLabel("Menu")
+                }
+            }
             if let back {
                 ToolbarItem(placement: .navigationBarLeading) {
                     Button(action: back.perform) {
@@ -499,8 +521,9 @@ struct AdminBackButton: ViewModifier {
 }
 
 extension View {
-    /// Adds the back-to-register button when the shell provided one — which it
-    /// does on a phone, where a section arrives as a cover. On iPad the rail is
-    /// the way back and nothing is provided, so nothing is added.
-    func adminBackButton() -> some View { modifier(AdminBackButton()) }
+    /// Adds whichever navigation the shell provided: the menu on a phone, and a
+    /// way back when this screen is not home. The iPad has the rail and gets
+    /// neither. A home screen has no back button, which is why it needs the
+    /// menu — otherwise it is a screen with no way off it.
+    func adminNavButtons() -> some View { modifier(AdminNavButtons()) }
 }

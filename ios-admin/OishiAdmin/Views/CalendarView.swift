@@ -64,7 +64,7 @@ struct CalendarView: View {
                 }
             }
             .navigationTitle("Calendar")
-            .adminBackButton()
+            .adminNavButtons()
             .toolbar {
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Today") {
