@@ -21,6 +21,16 @@ struct Order: Codable, Identifiable {
     let createdAt: String
     var isTest: Bool?
     var isVip: Bool?
+    /// "pos" or "online". Nil on rows written before the column existed, or by
+    /// a build that does not know about it — see `isWalkIn`.
+    var source: String?
+
+    /// Prefers the column, falling back to the name check that was the only
+    /// rule before it. A counter sale from an older build still reads as one.
+    var isWalkIn: Bool {
+        if let source { return source == "pos" }
+        return customerName == "Walk-in"
+    }
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -40,6 +50,7 @@ struct Order: Codable, Identifiable {
         case paymentMethod = "payment_method"
         case createdAt = "created_at"
         case isTest = "is_test"
+        case source
         case isVip = "is_vip"
     }
 }

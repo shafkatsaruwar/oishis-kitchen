@@ -777,6 +777,10 @@ class SupabaseService: ObservableObject {
         let status: String
         let payment_method: String
         let payment_status: String
+        /// Optional so a sale already sitting in the on-disk queue, written
+        /// before this field existed, still decodes. Those are all counter
+        /// sales, which is what the fallback assumes.
+        let source: String?
         let rungAt: Date
     }
 
@@ -825,6 +829,7 @@ class SupabaseService: ObservableObject {
             status: "completed",
             payment_method: paymentMethod,
             payment_status: "paid",
+            source: "pos",
             rungAt: Date()
         )
 
@@ -880,6 +885,7 @@ class SupabaseService: ObservableObject {
             let status: String
             let payment_method: String
             let payment_status: String
+            let source: String
         }
         try await client.from("orders").insert(Row(
             order_number: sale.order_number,
@@ -895,7 +901,8 @@ class SupabaseService: ObservableObject {
             special_requests: sale.special_requests,
             status: sale.status,
             payment_method: sale.payment_method,
-            payment_status: sale.payment_status
+            payment_status: sale.payment_status,
+            source: sale.source ?? "pos"
         )).execute()
     }
 

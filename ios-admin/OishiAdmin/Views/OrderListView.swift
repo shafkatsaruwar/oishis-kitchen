@@ -20,7 +20,8 @@ struct OrderListView: View {
                 || order.orderNumber.localizedCaseInsensitiveContains(searchText)
                 || (order.customerPhone ?? "").contains(searchText)
             let matchesTestFilter = !hideTestOrders || order.isTest != true
-            return matchesStatus && matchesSearch && matchesTestFilter
+            // Counter sales have their own screen; this is work in progress.
+            return !order.isWalkIn && matchesStatus && matchesSearch && matchesTestFilter
         }
     }
 

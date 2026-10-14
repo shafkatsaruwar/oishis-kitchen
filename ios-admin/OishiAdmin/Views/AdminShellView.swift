@@ -22,13 +22,14 @@ struct AdminShellView: View {
 
 
     enum Section: String, Identifiable, CaseIterable {
-        case orders, calendar, menu, ingredients, grocery, todo, reviews, payments
+        case orders, walkIns, calendar, menu, ingredients, grocery, todo, reviews, payments
 
         var id: String { rawValue }
 
         var label: String {
             switch self {
             case .orders: return "Orders"
+            case .walkIns: return "Walk-ins"
             case .calendar: return "Calendar"
             case .menu: return "Menu"
             case .ingredients: return "Pantry"
@@ -42,6 +43,7 @@ struct AdminShellView: View {
         var icon: String {
             switch self {
             case .orders: return "list.clipboard.fill"
+            case .walkIns: return "storefront.fill"
             case .calendar: return "calendar"
             case .menu: return "fork.knife"
             case .ingredients: return "shippingbox.fill"
@@ -446,6 +448,7 @@ struct AdminShellView: View {
     private func destination(for section: Section) -> some View {
         switch section {
         case .orders: OrderListView()
+        case .walkIns: WalkInsView()
         case .calendar: CalendarView()
         case .menu: MenuView()
         case .ingredients: IngredientsView()
