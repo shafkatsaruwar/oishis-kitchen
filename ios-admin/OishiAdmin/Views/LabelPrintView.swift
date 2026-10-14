@@ -115,7 +115,7 @@ struct LabelPrintView: View {
                                 .font(.subheadline).fontWeight(.semibold)
                             Text(isStandalone
                                  ? "Not tied to an order. Prints on 4\"×2\" label sheets (Avery 5163 / 8163), 10 per page."
-                                 : "Defaults to order quantity. Prints on 4\"×2\" label sheets (Avery 5163 / 8163), 10 per page.")
+                                 : "One label per dish. Prints on 4\"×2\" label sheets (Avery 5163 / 8163), 10 per page.")
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
@@ -285,10 +285,13 @@ struct LabelPrintView: View {
             }
             .onAppear {
                 guard picks.isEmpty, let order else { return }
+                // One per dish, not one per portion — eight containers of
+                // biryani go out under one label, so seeding from the order
+                // quantity meant dialling it back down every time.
                 picks = order.items.map {
                     Pick(name: $0.name,
                          note: $0.specialInstructions.flatMap { n in n.isEmpty ? nil : n },
-                         count: $0.quantity ?? 1)
+                         count: 1)
                 }
             }
             .sheet(isPresented: $showDishPicker) {
