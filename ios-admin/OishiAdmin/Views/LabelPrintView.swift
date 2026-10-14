@@ -35,7 +35,8 @@ struct LabelPrintView: View {
     /// 4" × 2" at 72 DPI — one label.
     private let labelSize = CGSize(width: 288, height: 144)
 
-    typealias LabelContent = (name: String, note: String?, date: String?, time: String?, qr: String?)
+    typealias LabelContent = (name: String, note: String?, date: String?, time: String?,
+                              qr: String?, orderNumber: String?)
 
     /// What a scan code on the label carries. Name and price travel with the
     /// box, so a label printed this morning sells at this morning's price even
@@ -49,6 +50,10 @@ struct LabelPrintView: View {
     }
 
     private var isStandalone: Bool { order == nil }
+
+    /// Printed above the pickup block, same as the web label. Nil on a
+    /// standalone run, where the line is simply absent rather than empty.
+    private var labelOrderNumber: String? { order?.orderNumber }
 
     private var totalLabels: Int { picks.reduce(0) { $0 + $1.count } }
 
@@ -414,7 +419,8 @@ struct LabelPrintView: View {
             note: first?.note,
             date: labelDate,
             time: labelTime,
-            qr: scanPayload(for: first)
+            qr: scanPayload(for: first),
+            orderNumber: labelOrderNumber
         )))
         .resizable()
         .aspectRatio(labelSize.width / labelSize.height, contentMode: .fit)
@@ -485,7 +491,7 @@ struct LabelPrintView: View {
         for pick in picks {
             let payload = scanPayload(for: pick)
             for _ in 0..<pick.count {
-                labels.append((pick.name, pick.note, labelDate, labelTime, payload))
+                labels.append((pick.name, pick.note, labelDate, labelTime, payload, labelOrderNumber))
             }
         }
 
@@ -543,7 +549,8 @@ struct LabelPrintView: View {
 
     private func drawLabel(_ label: LabelContent, in r: CGRect, ctx: CGContext) {
         let label: LabelContent = (name: Self.cleanLabelName(label.name), note: label.note,
-                                   date: label.date, time: label.time, qr: label.qr)
+                                   date: label.date, time: label.time, qr: label.qr,
+                                   orderNumber: label.orderNumber)
         let goldUI   = UIColor(red: 0.788, green: 0.659, blue: 0.298, alpha: 1)
         let hairline = UIColor(white: 0.87, alpha: 1)
         let subtle   = UIColor(white: 0.55, alpha: 1)
@@ -587,7 +594,7 @@ struct LabelPrintView: View {
                              width: side, height: side)
             qr.draw(in: box)
             textRight = box.minX - 8
-        } else if label.date != nil || label.time != nil {
+        } else if label.date != nil || label.time != nil || label.orderNumber != nil {
             let capAttrs: [NSAttributedString.Key: Any] = [
                 .font: UIFont.systemFont(ofSize: 9), .foregroundColor: subtle
             ]
@@ -596,7 +603,20 @@ struct LabelPrintView: View {
                 .foregroundColor: subtle
             ]
 
-            var lines: [(NSString, [NSAttributedString.Key: Any])] = [("Pickup" as NSString, capAttrs)]
+            // Heavier and darker than the pickup text, and first in the block:
+            // matching a container back to an order is what this corner is for.
+            let orderAttrs: [NSAttributedString.Key: Any] = [
+                .font: UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .bold),
+                .foregroundColor: UIColor(white: 0.29, alpha: 1)
+            ]
+
+            var lines: [(NSString, [NSAttributedString.Key: Any])] = []
+            if let number = label.orderNumber {
+                lines.append(("#\(number)" as NSString, orderAttrs))
+            }
+            if label.date != nil || label.time != nil {
+                lines.append(("Pickup" as NSString, capAttrs))
+            }
             if let date = label.date { lines.append((date as NSString, valAttrs)) }
             if let time = label.time { lines.append((time as NSString, valAttrs)) }
 
