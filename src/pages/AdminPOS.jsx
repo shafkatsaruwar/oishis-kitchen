@@ -14,7 +14,6 @@ import {
   Minus,
   Plus,
   ArrowLeft,
-  RotateCcw,
   BarChart3,
   QrCode,
   UtensilsCrossed,
@@ -33,6 +32,20 @@ const METHODS = [
   { id: 'zelle', label: 'Zelle', glyph: '💜' },
 ];
 const QUICK = [10, 20, 50, 100];
+
+/**
+ * The notes a customer is likely to hand over for this total, the way Toast's
+ * quick-cash keys work: next dollar, next $5, next $10, next $20, then $50/$100.
+ * $13.50 → $14 $15 $20 $50. Each one finishes the sale in a single tap.
+ */
+function quickBills(total) {
+  const up = (step) => Math.ceil(total / step) * step;
+  const out = [];
+  for (const amount of [up(1), up(5), up(10), up(20), 50, 100]) {
+    if (amount > total && !out.includes(amount)) out.push(amount);
+  }
+  return out.slice(0, 4);
+}
 
 // QR screenshots live on the register device, same model as the iOS Payments tab.
 const QR_KEYS = { venmo: 'ok_pos_venmo_qr', zelle: 'ok_pos_zelle_qr' };
@@ -95,11 +108,32 @@ function DishThumb({ name, size = 'lg' }) {
     <div
       className={cn(
         'flex items-center justify-center rounded-xl bg-gradient-to-br from-amber-100 to-orange-100 text-amber-700 font-bold flex-none',
-        size === 'lg' ? 'w-full h-20 text-2xl' : 'w-12 h-12 text-lg'
+        size === 'lg' ? 'hidden md:flex w-full h-20 text-2xl' : 'w-12 h-12 text-lg'
       )}
     >
       {letter}
     </div>
+  );
+}
+
+/** Where the last sale stands: still saving, saved, held on the device, or failed. */
+function SaleStatus({ sale, compact = false }) {
+  const text = {
+    saving: 'Saving…',
+    saved: compact ? `#${sale.orderNumber} ✓` : `Saved · #${sale.orderNumber}`,
+    queued: compact ? 'Saved on device' : 'No signal: saved on this device, sends when back online',
+    failed: compact ? 'NOT SAVED' : 'Did not save. Write it down',
+  }[sale.status];
+  return (
+    <p
+      data-testid="pos-sale-status"
+      className={cn(
+        compact ? 'flex-none' : 'mt-1 text-xs',
+        sale.status === 'failed' ? 'text-red-600 font-semibold' : 'text-ink-400'
+      )}
+    >
+      {text}
+    </p>
   );
 }
 
@@ -343,7 +377,7 @@ export default function AdminPOS() {
   const { user } = useAuth();
   const isAdmin = user?.email === ADMIN_EMAIL;
 
-  // 'items' → 'payment' → 'processing' → 'done'
+  // 'items' → 'payment' (only for an odd cash amount or showing a QR)
   const [stage, setStage] = useState('items');
   const [lines, setLines] = useState([]);
   const [pickerItem, setPickerItem] = useState(null);
@@ -355,7 +389,8 @@ export default function AdminPOS() {
 
   const [method, setMethod] = useState('cash');
   const [tenderedText, setTenderedText] = useState('');
-  const [done, setDone] = useState(null);
+  // The sale just rung up — its change due and whether it reached the server.
+  const [lastSale, setLastSale] = useState(null);
 
   const [showEOD, setShowEOD] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
@@ -417,6 +452,7 @@ export default function AdminPOS() {
   const tendered = tenderedText === '' ? null : Number(tenderedText);
   const change = tendered == null ? null : round2(tendered - total);
   const canTake = lines.length > 0 && (method !== 'cash' || (change != null && change >= 0));
+  const bills = quickBills(total);
 
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const activeQR = useMemo(() => readQR(method), [method, qrVersion]);
@@ -478,38 +514,57 @@ export default function AdminPOS() {
     setShowCustom(false);
   };
 
-  const takePayment = async () => {
-    setStage('processing');
-    try {
-      const now = new Date();
-      const order = await createPhoneOrder({
+  /**
+   * One tap closes the sale and the register is ready for the next customer at
+   * once. The write runs behind it: waiting on a festival's cell signal before
+   * the next person could be served is what made checkout slow. With no signal
+   * createPhoneOrder saves to the device and syncs later; a real failure stays
+   * on screen until dismissed so the sale can be written down.
+   */
+  const completeSale = (payMethod, tenderedAmount = null) => {
+    if (lines.length === 0) return;
+    const sold = lines;
+    const saleTotal = total;
+    const id = Date.now();
+    setLastSale({
+      id,
+      method: payMethod,
+      total: saleTotal,
+      change: payMethod === 'cash' && tenderedAmount != null ? round2(tenderedAmount - saleTotal) : 0,
+      status: 'saving',
+    });
+    newSale();
+
+    const now = new Date();
+    const settle = (patch) => setLastSale((s) => (s?.id === id ? { ...s, ...patch } : s));
+    createPhoneOrder({
       source: 'pos',
-        customerName: 'Walk-in',
-        customerPhone: '',
-        customerEmail: '',
-        items: lines.map((l) => ({
-          name: l.name,
-          price: l.price,
-          quantity: l.quantity,
-          special_instructions: '',
-        })),
-        pickupDate: now.toISOString().slice(0, 10),
-        pickupTime: now.toTimeString().slice(0, 5),
-        specialRequests: null,
-        paidNow: true,
-        paymentMethod: method,
-        status: 'completed',
+      customerName: 'Walk-in',
+      customerPhone: '',
+      customerEmail: '',
+      items: sold.map((l) => ({
+        name: l.name,
+        price: l.price,
+        quantity: l.quantity,
+        special_instructions: '',
+      })),
+      pickupDate: now.toISOString().slice(0, 10),
+      pickupTime: now.toTimeString().slice(0, 5),
+      specialRequests: null,
+      paidNow: true,
+      paymentMethod: payMethod,
+      status: 'completed',
+    })
+      .then((order) =>
+        settle({ orderNumber: order.order_number, status: order._queued ? 'queued' : 'saved' })
+      )
+      .catch((err) => {
+        settle({ status: 'failed' });
+        toast.error(
+          `$${saleTotal.toFixed(2)} ${payMethod} sale did not save: ${err.message || 'unknown error'}. Write it down.`,
+          { duration: Infinity, closeButton: true }
+        );
       });
-      setDone({
-        orderNumber: order.order_number,
-        change: method === 'cash' ? change ?? 0 : 0,
-        method,
-      });
-      setStage('done');
-    } catch (err) {
-      toast.error(err.message || 'Sale not recorded');
-      setStage('payment');
-    }
   };
 
   // Two taps, not a blocking confirm() — a modal dialog stalls the whole
@@ -532,22 +587,25 @@ export default function AdminPOS() {
     setStage('items');
     setTenderedText('');
     setMethod('cash');
-    setDone(null);
     setSearch('');
   };
 
-  const itemCard = (item) => {
-    const opts = variantsFor(item);
+  // Given a `variant`, the tile is that one size: tapping it rings it straight up.
+  const itemCard = (item, variant = null) => {
+    const opts = variant ? [variant] : variantsFor(item);
     const multi = opts.length > 1;
-    // One number for the tile: how many of this dish are on the ticket, whatever size.
-    const qty = lines.reduce((n, l) => (l.itemId === item.id ? n + l.quantity : n), 0);
+    // One number for the tile: how many of this dish (or this size) are on the ticket.
+    const qty = lines.reduce(
+      (n, l) => (l.itemId === item.id && (!variant || l.variantKey === variant.key) ? n + l.quantity : n),
+      0
+    );
     const starred = favorites.has(item.id);
     const low = Math.min(...opts.map((o) => o.price));
-    const ring = multi ? opts[0] : opts[0];
+    const ring = opts[0];
     const open = () => (multi ? setPickerItem(item) : addOne(item, ring));
     return (
       <div
-        key={item.id}
+        key={variant ? `${item.id}:${variant.key}` : item.id}
         role="button"
         tabIndex={0}
         onClick={open}
@@ -557,8 +615,8 @@ export default function AdminPOS() {
             open();
           }
         }}
-        data-testid={`pos-add-${item.id}`}
-        aria-label={multi ? `${item.name}, ${opts.length} sizes` : `Add ${item.name}`}
+        data-testid={variant ? `pos-add-${item.id}-${variant.key}` : `pos-add-${item.id}`}
+        aria-label={multi ? `${item.name}, ${opts.length} sizes` : `Add ${ring.lineName}`}
         className={cn(
           'relative bg-white rounded-2xl p-3 flex flex-col cursor-pointer transition-shadow',
           'focus:outline-none focus-visible:ring-2 focus-visible:ring-amber-500',
@@ -583,11 +641,14 @@ export default function AdminPOS() {
         </button>
 
         <DishThumb name={item.name} />
-        <p className="mt-2.5 text-base font-semibold text-ink-900 leading-snug line-clamp-2">
+        <p className="pr-8 md:pr-0 md:mt-2.5 text-base font-semibold text-ink-900 leading-snug line-clamp-2">
           {item.name}
         </p>
         {multi && (
           <p className="mt-1 text-xs font-medium text-ink-400">{opts.length} sizes</p>
+        )}
+        {variant?.chip && (
+          <p className="mt-0.5 text-sm font-bold text-amber-700 leading-snug">{variant.chip}</p>
         )}
         <div className="mt-auto pt-3 flex items-center justify-between">
           <span
@@ -625,14 +686,16 @@ export default function AdminPOS() {
   }
 
   return (
-    <div className="h-full flex gap-4 p-4 overflow-hidden">
+    // Side by side on a tablet; on a phone the ticket stacks under the dishes,
+    // since a 340px ticket beside the rail left the dish grid no width at all.
+    <div className="h-full flex flex-col md:flex-row gap-2 md:gap-4 p-2 md:p-4 overflow-hidden">
       {/* ─────────── Items / payment ─────────── */}
-      <section className="flex-1 min-w-0 flex flex-col overflow-hidden">
+      <section className="flex-1 min-h-0 min-w-0 flex flex-col overflow-hidden">
         {stage === 'items' && (
           <>
             <header className="flex-none">
-              <div className="flex items-center gap-3 mb-3">
-                <h1 className="text-2xl font-bold text-ink-900 truncate">
+              <div className="flex items-center gap-2 md:gap-3 mb-3">
+                <h1 className="hidden sm:block text-2xl font-bold text-ink-900 truncate">
                   {category === 'favorites' ? 'Favourites' : category || 'All items'}
                 </h1>
                 <div className="flex-1" />
@@ -664,11 +727,11 @@ export default function AdminPOS() {
 
               {/* Wraps rather than scrolls: a half-sliced chip at the edge reads as
                   a glitch, and a category you cannot see is one you will not use. */}
-              <div className="flex flex-wrap gap-2 pb-3">
+              <div className="flex flex-wrap gap-1.5 md:gap-2 pb-2 md:pb-3">
                 <button
                   onClick={() => setCategory(null)}
                   className={cn(
-                    'px-5 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-colors',
+                    'px-3 py-1.5 text-xs md:px-5 md:py-2.5 rounded-full md:text-sm font-semibold whitespace-nowrap transition-colors',
                     !category ? 'bg-ink-900 text-white' : 'bg-white text-ink-600 hover:bg-ink-50'
                   )}
                 >
@@ -679,7 +742,7 @@ export default function AdminPOS() {
                     onClick={() => setCategory('favorites')}
                     data-testid="pos-cat-favorites"
                     className={cn(
-                      'px-5 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5',
+                      'px-3 py-1.5 text-xs md:px-5 md:py-2.5 rounded-full md:text-sm font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5',
                       category === 'favorites'
                         ? 'bg-ink-900 text-white'
                         : 'bg-white text-ink-600 hover:bg-ink-50'
@@ -699,7 +762,7 @@ export default function AdminPOS() {
                     key={c.name}
                     onClick={() => setCategory(c.name)}
                     className={cn(
-                      'px-5 py-2.5 rounded-full text-sm font-semibold whitespace-nowrap transition-colors',
+                      'px-3 py-1.5 text-xs md:px-5 md:py-2.5 rounded-full md:text-sm font-semibold whitespace-nowrap transition-colors',
                       category === c.name
                         ? 'bg-ink-900 text-white'
                         : 'bg-white text-ink-600 hover:bg-ink-50'
@@ -722,8 +785,13 @@ export default function AdminPOS() {
                       FAVOURITES
                     </p>
                   )}
-                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 pb-5">
-                    {starredItems.map(itemCard)}
+                  {/* A starred dish with sizes gets a tile per size, so the mela
+                      menu is one tap per item instead of tile, size, Done. */}
+                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 md:gap-4 pb-5">
+                    {starredItems.flatMap((item) => {
+                      const opts = variantsFor(item);
+                      return opts.length > 1 ? opts.map((o) => itemCard(item, o)) : [itemCard(item)];
+                    })}
                   </div>
                 </>
               )}
@@ -734,8 +802,8 @@ export default function AdminPOS() {
                       EVERYTHING ELSE
                     </p>
                   )}
-                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-4 pb-4">
-                    {otherItems.map(itemCard)}
+                  <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-4 gap-2 md:gap-4 pb-4">
+                    {otherItems.map((item) => itemCard(item))}
                   </div>
                 </>
               )}
@@ -853,43 +921,13 @@ export default function AdminPOS() {
           </div>
         )}
 
-        {stage === 'processing' && (
-          <div className="flex-1 flex flex-col items-center justify-center gap-5">
-            <div className="w-16 h-16 rounded-full border-4 border-amber-200 border-t-amber-500 animate-spin" />
-            <p className="text-xl font-bold text-ink-900">Recording payment…</p>
-          </div>
-        )}
-
-        {stage === 'done' && done && (
-          <div className="flex-1 flex flex-col items-center justify-center text-center gap-4">
-            <div className="text-6xl">✅</div>
-            <h1 className="text-3xl font-bold text-ink-900">Paid via {done.method}</h1>
-            <p className="text-ink-500">Sale #{done.orderNumber}</p>
-            {done.method === 'cash' && done.change > 0 && (
-              <div className="bg-orange-50 rounded-2xl px-10 py-6">
-                <p className="text-sm font-semibold text-orange-700">CHANGE DUE</p>
-                <p className="text-5xl font-black text-orange-600 tabular-nums">
-                  ${done.change.toFixed(2)}
-                </p>
-              </div>
-            )}
-            <Button
-              onClick={newSale}
-              data-testid="pos-new-sale"
-              className="h-14 px-10 text-lg rounded-2xl bg-ink-900 hover:bg-ink-700 text-white mt-2"
-            >
-              <RotateCcw className="w-5 h-5 mr-2" />
-              New sale
-            </Button>
-          </div>
-        )}
       </section>
 
       {/* ─────────── Current Order ─────────── */}
-      <aside className="w-[340px] flex-none bg-white rounded-2xl flex flex-col overflow-hidden">
-        <div className="p-5 pb-3 flex-none">
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="text-xl font-bold text-ink-900">Current Order</h2>
+      <aside className="w-full md:w-[340px] flex-none max-h-[60%] md:max-h-none bg-white rounded-2xl flex flex-col overflow-hidden">
+        <div className="p-3 md:p-5 pb-2 md:pb-3 flex-none">
+          <div className="flex items-center justify-between md:mb-3">
+            <h2 className="text-lg md:text-xl font-bold text-ink-900">Current Order</h2>
             {lines.length > 0 && (
               <button
                 onClick={clearTicket}
@@ -905,7 +943,7 @@ export default function AdminPOS() {
               </button>
             )}
           </div>
-          <div className="flex items-center gap-2 text-sm text-ink-600">
+          <div className="hidden md:flex items-center gap-2 text-sm text-ink-600">
             <div className="w-7 h-7 rounded-full bg-amber-100 flex items-center justify-center">
               <User className="w-4 h-4 text-amber-700" />
             </div>
@@ -913,9 +951,47 @@ export default function AdminPOS() {
           </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 space-y-3" data-testid="pos-ticket">
-          {lines.length === 0 && (
-            <p className="text-sm text-gray-400 text-center py-10">
+        <div className="flex-1 overflow-y-auto px-3 md:px-5 space-y-3" data-testid="pos-ticket">
+          {/* The last sale stays up — change due in big type — until the next
+              customer's first item, so it can be counted out while they order. */}
+          {lastSale && lines.length === 0 && (
+            <div
+              data-testid="pos-last-sale"
+              className={cn(
+                'rounded-2xl p-4 text-center',
+                lastSale.change > 0 ? 'bg-orange-50' : 'bg-green-50'
+              )}
+            >
+              {lastSale.change > 0 ? (
+                <>
+                  <p className="text-xs font-bold tracking-wide text-orange-700">GIVE CHANGE</p>
+                  <p
+                    className="text-5xl font-black text-orange-600 tabular-nums"
+                    data-testid="pos-change-due"
+                  >
+                    ${lastSale.change.toFixed(2)}
+                  </p>
+                </>
+              ) : (
+                <p className="text-2xl font-bold text-green-700">✓ Paid</p>
+              )}
+              <p className="mt-2 text-sm text-ink-600">
+                {METHODS.find((m) => m.id === lastSale.method)?.label} · ${lastSale.total.toFixed(2)}
+              </p>
+              <SaleStatus sale={lastSale} />
+            </div>
+          )}
+          {lastSale && lines.length > 0 && (
+            <div className="flex items-center justify-between gap-2 rounded-lg bg-gray-50 px-3 py-1.5 text-xs text-ink-500">
+              <span>
+                Last sale ${lastSale.total.toFixed(2)}
+                {lastSale.change > 0 && ` · change $${lastSale.change.toFixed(2)}`}
+              </span>
+              <SaleStatus sale={lastSale} compact />
+            </div>
+          )}
+          {!lastSale && lines.length === 0 && (
+            <p className="text-sm text-gray-400 text-center py-6 md:py-10">
               Tap items to start an order.
             </p>
           )}
@@ -993,21 +1069,28 @@ export default function AdminPOS() {
           )}
         </div>
 
-        <div className="p-5 pt-3 flex-none">
-          <div className="bg-gray-50 rounded-xl p-4 space-y-2 text-sm">
-            <div className="flex justify-between text-ink-500">
-              <span>Subtotal</span>
-              <span className="tabular-nums" data-testid="pos-subtotal">
-                ${subtotal.toFixed(2)}
-              </span>
-            </div>
+        <div className="p-3 md:p-5 pt-2 md:pt-3 flex-none">
+          <div className="bg-gray-50 rounded-xl px-4 py-2.5 md:py-4 space-y-2 text-sm">
             {tax > 0 && (
-              <div className="flex justify-between text-ink-500">
-                <span>Tax</span>
-                <span className="tabular-nums">${tax.toFixed(2)}</span>
-              </div>
+              <>
+                <div className="flex justify-between text-ink-500">
+                  <span>Subtotal</span>
+                  <span className="tabular-nums" data-testid="pos-subtotal">
+                    ${subtotal.toFixed(2)}
+                  </span>
+                </div>
+                <div className="flex justify-between text-ink-500">
+                  <span>Tax</span>
+                  <span className="tabular-nums">${tax.toFixed(2)}</span>
+                </div>
+              </>
             )}
-            <div className="flex justify-between pt-2 border-t border-gray-200 font-bold text-ink-900">
+            <div
+              className={cn(
+                'flex justify-between font-bold text-ink-900',
+                tax > 0 && 'pt-2 border-t border-gray-200'
+              )}
+            >
               <span>Total</span>
               <span className="text-lg tabular-nums" data-testid="pos-total">
                 ${total.toFixed(2)}
@@ -1015,19 +1098,59 @@ export default function AdminPOS() {
             </div>
           </div>
 
-          {stage === 'items' && (
-            <Button
-              onClick={() => setStage('payment')}
-              disabled={lines.length === 0}
-              data-testid="pos-continue"
-              className="w-full h-13 py-4 mt-4 rounded-xl bg-ink-900 hover:bg-ink-700 text-white text-base font-semibold"
-            >
-              Continue
-            </Button>
+          {/* Payment is one tap from here, like Toast's Fast cash: the exact
+              amount, the notes they're likely holding, or a Venmo/Zelle they've
+              shown you. Each closes the sale; the old payment screen is kept
+              for an odd amount or putting the QR in front of the customer. */}
+          {stage === 'items' && lines.length > 0 && (
+            <div className="mt-3 space-y-2" data-testid="pos-pay">
+              <Button
+                onClick={() => completeSale('cash', total)}
+                data-testid="pos-pay-exact"
+                className="w-full h-14 rounded-xl bg-green-600 hover:bg-green-700 text-white text-lg font-bold"
+              >
+                <Banknote className="w-5 h-5 mr-2" />
+                Exact cash ${total.toFixed(2)}
+              </Button>
+              {bills.length > 0 && (
+                <div className="grid grid-cols-4 gap-2">
+                  {bills.map((b) => (
+                    <button
+                      key={b}
+                      onClick={() => completeSale('cash', b)}
+                      data-testid={`pos-pay-bill-${b}`}
+                      aria-label={`Paid with $${b}, change $${round2(b - total).toFixed(2)}`}
+                      className="h-12 rounded-xl border-2 border-green-600 text-green-700 text-lg font-bold hover:bg-green-50 tabular-nums"
+                    >
+                      ${b}
+                    </button>
+                  ))}
+                </div>
+              )}
+              <div className="grid grid-cols-2 gap-2">
+                {METHODS.filter((m) => m.id !== 'cash').map((m) => (
+                  <button
+                    key={m.id}
+                    onClick={() => completeSale(m.id)}
+                    data-testid={`pos-pay-${m.id}`}
+                    className="h-12 rounded-xl border-2 border-gray-200 bg-white font-semibold text-ink-900 hover:border-ink-900"
+                  >
+                    {m.glyph} {m.label} paid
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={() => setStage('payment')}
+                data-testid="pos-more-payment"
+                className="w-full text-xs text-ink-500 hover:text-ink-900 py-1"
+              >
+                Other amount · show Venmo/Zelle QR
+              </button>
+            </div>
           )}
           {stage === 'payment' && (
             <Button
-              onClick={takePayment}
+              onClick={() => completeSale(method, method === 'cash' ? tendered : null)}
               disabled={!canTake}
               data-testid="pos-take-payment"
               className="w-full h-13 py-4 mt-4 rounded-xl bg-green-600 hover:bg-green-700 text-white text-base font-semibold"
@@ -1037,7 +1160,7 @@ export default function AdminPOS() {
             </Button>
           )}
           {itemCount > 0 && stage === 'items' && (
-            <p className="text-center text-xs text-gray-400 mt-2">
+            <p className="hidden md:block text-center text-xs text-gray-400 mt-2">
               {itemCount} item{itemCount === 1 ? '' : 's'}
             </p>
           )}
