@@ -1,21 +1,26 @@
 import SwiftUI
+import Supabase
 
 /// Signs the admin in. Under row-level security every write needs the admin's
 /// token — the same account used on the website.
 ///
-/// The website account signs in with Google, which means it may have no
-/// password at all. So the default here is an emailed 6-digit code: Supabase
-/// matches the existing user by email, whichever way that user was created.
-/// A password field is kept as an alternative for accounts that have one.
+/// The website account signs in with Google, so it has no password until one is
+/// set in Supabase. The password comes first: the emailed 6-digit code goes
+/// through Supabase's built-in mailer, which allows 2 emails an hour for the
+/// whole project and then answers "rate limit exceeded" to everything. The code
+/// stays as the fallback — Supabase matches the existing user by email, whichever
+/// way that user was created.
 struct AdminLoginView: View {
     @EnvironmentObject var service: SupabaseService
 
     private enum Step { case enterEmail, enterCode, password }
 
-    @State private var step: Step = .enterEmail
+    @State private var step: Step = .password
     @State private var email = ""
     @State private var code = ""
     @State private var password = ""
+    @State private var showPassword = false
+    @FocusState private var passwordFocused: Bool
     @State private var isWorking = false
     @State private var errorMessage: String?
     @State private var sentTo: String?
@@ -72,11 +77,7 @@ struct AdminLoginView: View {
 
                 case .password:
                     emailField
-                    SecureField("Password", text: $password)
-                        .textContentType(.password)
-                        .padding()
-                        .background(Color(.secondarySystemBackground))
-                        .cornerRadius(12)
+                    passwordField
                     primaryButton("Sign in") { signInWithPassword() }
                     Button("Email me a code instead") { step = .enterEmail }
                         .font(.caption).foregroundColor(.secondary)
@@ -107,6 +108,62 @@ struct AdminLoginView: View {
             .padding()
             .background(Color(.secondarySystemBackground))
             .cornerRadius(12)
+    }
+
+    /// Hidden by default, with an eye to check it. A mistyped password on a touch
+    /// keyboard is invisible, and the server answers it exactly as it answers a
+    /// wrong email: "invalid credentials".
+    private var passwordField: some View {
+        HStack(spacing: 0) {
+            Group {
+                if showPassword {
+                    TextField("Password", text: $password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } else {
+                    SecureField("Password", text: $password)
+                }
+            }
+            .textContentType(.password)
+            .focused($passwordFocused)
+            .submitLabel(.go)
+            .onSubmit { if canSubmit { signInWithPassword() } }
+            .padding(.vertical, 16)
+
+            Button {
+                showPassword.toggle()
+                // The field is rebuilt as the other kind of control, which drops the cursor.
+                DispatchQueue.main.async { passwordFocused = true }
+            } label: {
+                Image(systemName: showPassword ? "eye.slash" : "eye")
+                    .foregroundColor(.secondary)
+                    .frame(width: 52, height: 52)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showPassword ? "Hide password" : "Show password")
+        }
+        .padding(.leading, 16)
+        .background(Color(.secondarySystemBackground))
+        .cornerRadius(12)
+    }
+
+    private static func authCode(_ error: Error) -> ErrorCode? {
+        guard case .api(_, let code, _, _)? = error as? AuthError else { return nil }
+        return code
+    }
+
+    /// Supabase answers in its own words, and two of its answers send the cashier
+    /// the wrong way when shown raw: "rate limit exceeded" reads like a fault to
+    /// wait out, and "invalid credentials" does not say a typo is the likely cause.
+    private func friendly(_ error: Error) -> String {
+        switch Self.authCode(error) {
+        case .overEmailSendRateLimit:
+            return "Sign-in emails are capped at 2 an hour and that is used up. Sign in with your password instead."
+        case .invalidCredentials:
+            return "That email and password don't match. Tap the eye to check what you typed."
+        default:
+            return error.localizedDescription
+        }
     }
 
     @ViewBuilder
@@ -151,7 +208,9 @@ struct AdminLoginView: View {
                 sentTo = trimmedEmail
                 step = .enterCode
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = friendly(error)
+                // Another code cannot be sent this hour, so do not leave them here.
+                if Self.authCode(error) == .overEmailSendRateLimit { step = .password }
             }
             isWorking = false
         }
@@ -166,7 +225,7 @@ struct AdminLoginView: View {
                     code: code.trimmingCharacters(in: .whitespaces)
                 )
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = friendly(error)
             }
             isWorking = false
         }
@@ -178,7 +237,7 @@ struct AdminLoginView: View {
             do {
                 try await service.signIn(email: trimmedEmail, password: password)
             } catch {
-                errorMessage = error.localizedDescription
+                errorMessage = friendly(error)
             }
             isWorking = false
         }
