@@ -917,6 +917,8 @@ class SupabaseService: ObservableObject {
     /// there is signal), or failed (the server refused it).
     @discardableResult
     func submitSale(
+        customerName: String = "Walk-in",
+        status: String = "completed",
         items: [OrderItem],
         subtotal: Double,
         tax: Double,
@@ -928,7 +930,7 @@ class SupabaseService: ObservableObject {
     ) -> String {
         let sale = QueuedSale(
             order_number: Self.generateOrderNumber(),
-            customer_name: "Walk-in",
+            customer_name: customerName,
             customer_email: "",
             customer_phone: "",
             items: items,
@@ -938,7 +940,7 @@ class SupabaseService: ObservableObject {
             pickup_date: pickupDate,
             pickup_time: pickupTime,
             special_requests: nil,
-            status: "completed",
+            status: status,
             payment_method: paymentMethod,
             payment_status: "paid",
             source: "pos",

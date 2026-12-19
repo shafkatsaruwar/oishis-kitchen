@@ -90,10 +90,24 @@ struct WalkInsView: View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
+                    // The customer's name, when one was typed. "Walk-in" is the default, so it is not repeated.
+                    if !order.customerName.isEmpty, order.customerName != "Walk-in" {
+                        Text(order.customerName)
+                            .font(.body).fontWeight(.semibold)
+                    }
                     Text("#\(order.orderNumber)")
                         .font(.body).fontWeight(.medium)
+                        .foregroundColor(.secondary)
                     Text(methodLabel(order.paymentMethod))
                         .font(.caption2).foregroundColor(.secondary)
+                    if order.status == "confirmed" {
+                        // Paid now, collected later. Turns into "completed" once handed over.
+                        Label("Pick up later", systemImage: "bag")
+                            .font(.caption2).fontWeight(.bold)
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 8).padding(.vertical, 3)
+                            .background(Capsule().fill(gold))
+                    }
                 }
                 Text("\(placedLabel(order)) · \(order.items.count) item\(order.items.count == 1 ? "" : "s")")
                     .font(.caption).foregroundColor(.secondary)

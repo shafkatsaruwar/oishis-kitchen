@@ -133,6 +133,10 @@ struct POSView: View {
     @State private var scanToast: String?
     @State private var method = "cash"
     @State private var tenderedText = ""
+    /// Optional customer name for this sale. Blank means "Walk-in".
+    @State private var saleName = ""
+    /// Paid now, collected later. The sale is saved as "confirmed" rather than "completed".
+    @State private var pickUpLater = false
     /// The sale just rung, kept until the next one replaces it. It drives the big
     /// GIVE CHANGE card; whether it was saved is read live from the service.
     @State private var lastSale: LastSale?
@@ -713,10 +717,55 @@ struct POSView: View {
                 .font(.title3).fontWeight(.semibold)
                 .padding(.horizontal, 16).padding(.top, 16).padding(.bottom, 12)
 
-            HStack(spacing: 8) {
-                Image(systemName: "person.circle")
+            // Its own labelled box, so it is clearly where a customer's name goes.
+            // Optional: left blank, the sale is "Walk-in". Works with the one-tap
+            // payment buttons too, since it is on the ticket, not the charge sheet.
+            VStack(alignment: .leading, spacing: 6) {
+                Text("CUSTOMER NAME (OPTIONAL)")
+                    .font(.caption2).fontWeight(.bold)
                     .foregroundColor(.secondary)
-                Text("Walk-in").font(.subheadline)
+                HStack(spacing: 8) {
+                    Image(systemName: "person.fill")
+                        .foregroundColor(.secondary)
+                    TextField("Type a name, or leave blank", text: $saleName)
+                        .font(.body)
+                        .textInputAutocapitalization(.words)
+                        .accessibilityLabel("Customer name, optional")
+                    if !saleName.isEmpty {
+                        Button { saleName = "" } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundColor(.secondary)
+                                .frame(width: 32, height: 32)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear customer name")
+                    }
+                }
+                .padding(.horizontal, 12)
+                .frame(minHeight: 44)
+                .background(
+                    RoundedRectangle(cornerRadius: 10)
+                        .fill(Color(.secondarySystemGroupedBackground))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10)
+                        .strokeBorder(Color(.separator), lineWidth: 1)
+                )
+            }
+            .padding(.horizontal, 16)
+
+            HStack(spacing: 8) {
+                // Paid now, collected later. Toggle it before taking payment.
+                Button { pickUpLater.toggle() } label: {
+                    Label("Pick up later", systemImage: pickUpLater ? "checkmark.circle.fill" : "bag")
+                        .font(.caption).fontWeight(.bold)
+                        .foregroundColor(pickUpLater ? .white : .primary)
+                        .padding(.horizontal, 12).padding(.vertical, 7)
+                        .background(Capsule().fill(pickUpLater ? gold : Color(.tertiarySystemFill)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityValue(pickUpLater ? "On. Paid now, collected later." : "Off")
                 Spacer()
                 if !lines.isEmpty {
                     Button {
@@ -904,7 +953,12 @@ struct POSView: View {
         let testing = service.testMode
         let seconds = testing ? ticketStartedAt.map { now.timeIntervalSince($0) } : nil
 
+        // Optional. Blank keeps the sale as a plain walk-in; it stays out of Orders either way.
+        let typedName = saleName.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Paid now, collected later: still a paid counter sale, but not yet "completed".
         let orderNumber = service.submitSale(
+            customerName: typedName.isEmpty ? "Walk-in" : typedName,
+            status: pickUpLater ? "confirmed" : "completed",
             items: items,
             subtotal: subtotal,
             tax: tax,
@@ -928,6 +982,8 @@ struct POSView: View {
         withAnimation(.spring(duration: 0.25)) { lines = [] }
         tipCents = 0
         tenderedText = ""
+        saleName = ""
+        pickUpLater = false
         method = "cash"
         confirmClear = false
         showCharge = false
@@ -1467,6 +1523,8 @@ struct POSView: View {
             return
         }
         lines = []
+        saleName = ""
+        pickUpLater = false
         confirmClear = false
     }
 
