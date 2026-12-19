@@ -16,6 +16,8 @@ struct AdminShellView: View {
     @State private var devBusy = false
     /// Whether the register offers tip buttons. The register reads the same key.
     @AppStorage("posAskTips") private var askTips = true
+    /// How big dish names and prices are on the register. The register reads the same key.
+    @AppStorage("posItemTextSize") private var itemTextSize: RegisterTextSize = .normal
     @State private var devToast: String?
     @State private var showSettings = false
     /// Which screen the app opens on. Empty means the register, which stays the
@@ -328,6 +330,31 @@ struct AdminShellView: View {
                     Text("Register")
                 } footer: {
                     Text("Shows $1, $2, $5 and Other tip buttons above the payment buttons. Ignore them and the sale rings up as before, with no extra taps. Turn this off to hide them.")
+                }
+
+                SwiftUI.Section {
+                    Picker("Item text size", selection: $itemTextSize) {
+                        ForEach(RegisterTextSize.allCases) { size in
+                            Text(size.label).tag(size)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+
+                    // What the choice looks like, so there is no going back and forth.
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Chicken Biryani")
+                            .font(.subheadline).fontWeight(.semibold)
+                        Spacer()
+                        Text("$9.99")
+                            .font(.subheadline).fontWeight(.bold)
+                            .foregroundColor(gold)
+                    }
+                    .registerTextSize(itemTextSize)
+                    .padding(.vertical, 4)
+                } header: {
+                    Text("Item text size")
+                } footer: {
+                    Text("How big dish names and prices are on the Register. The order on the right grows too, up to a point. Normal follows the iPad's own text size.")
                 }
 
                 // The same switch as the stopwatch on the rail, for when that is missed.

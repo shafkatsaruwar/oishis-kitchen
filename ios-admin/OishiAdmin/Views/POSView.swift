@@ -1,5 +1,70 @@
 import SwiftUI
 
+/// How big the dishes read on the Register. Settings picks it; the tiles and the
+/// ticket follow. It moves Dynamic Type a few steps up or down from wherever the
+/// iPad's own text size already is, so "Normal" changes nothing for anyone.
+enum RegisterTextSize: String, CaseIterable, Identifiable {
+    case small, normal, large, extraLarge
+
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .small: return "Small"
+        case .normal: return "Normal"
+        case .large: return "Large"
+        case .extraLarge: return "Extra large"
+        }
+    }
+
+    /// Dynamic Type steps from the system size (a dish name goes 13 / 15 / 19 / 25 pt).
+    var steps: Int {
+        switch self {
+        case .small: return -2
+        case .normal: return 0
+        case .large: return 2
+        case .extraLarge: return 4
+        }
+    }
+
+    /// Narrowest a dish tile may get. The same width with bigger text wraps every name.
+    var tileMinWidth: CGFloat {
+        switch self {
+        case .small: return 170
+        case .normal: return 190
+        case .large: return 240
+        case .extraLarge: return 300
+        }
+    }
+
+    /// Lines a dish name gets before it is cut off.
+    var nameLines: Int { steps > 0 ? 3 : 2 }
+}
+
+private struct RegisterTextSizing: ViewModifier {
+    let size: RegisterTextSize
+    let cap: Int?
+    @Environment(\.dynamicTypeSize) private var system
+
+    func body(content: Content) -> some View {
+        content.dynamicTypeSize(stepped)
+    }
+
+    private var stepped: DynamicTypeSize {
+        let all = DynamicTypeSize.allCases
+        guard let here = all.firstIndex(of: system) else { return system }
+        let steps = min(size.steps, cap ?? size.steps)
+        return all[min(max(here + steps, 0), all.count - 1)]
+    }
+}
+
+extension View {
+    /// `cap` keeps a narrow panel from being pushed past what fits in it.
+    func registerTextSize(_ size: RegisterTextSize, cap: Int? = nil) -> some View {
+        modifier(RegisterTextSizing(size: size, cap: cap))
+    }
+}
+
 /// The register: build a ticket, hit Charge, done. Walk-in counter sales, so no
 /// 8-serving minimum — two samosas at the counter is a sale, not a catering
 /// order. Mirrors the web admin's Register page.
@@ -78,6 +143,8 @@ struct POSView: View {
     /// Whether the register offers tip buttons at all. Off hides them and adds
     /// nothing to any sale. Switched in Settings, and one tap away on the register.
     @AppStorage("posAskTips") private var askTips = true
+    /// How big dish names and prices are drawn. Switched in Settings.
+    @AppStorage("posItemTextSize") private var textSize: RegisterTextSize = .normal
     /// The tip chosen for the ticket in front of the customer, in cents.
     @State private var tipCents = 0
     @State private var showOtherTip = false
@@ -260,7 +327,9 @@ struct POSView: View {
             }
         }
         .sheet(isPresented: $showCharge) { chargeSheet }
-        .sheet(item: $pickerItem) { variantSheet($0) }
+        // The size list is the same dishes, so it reads at the same size. Capped a
+        // notch lower: "Hard Chicken (per 2 pieces)" and a price share a row.
+        .sheet(item: $pickerItem) { variantSheet($0).registerTextSize(isPhone ? .normal : textSize, cap: 3) }
         .onChange(of: lines.isEmpty) { _, isEmpty in
             // A customer's clock starts at their first item and is dropped when
             // the ticket empties, whether by payment or by clearing it.
@@ -328,6 +397,8 @@ struct POSView: View {
         LazyVGrid(columns: gridColumns, spacing: isPhone ? 10 : 14) {
             ForEach(entries) { entry in dishTile(entry.item, only: entry.only) }
         }
+        // The phone's tiles are fixed squares; they keep the size they were drawn for.
+        .registerTextSize(isPhone ? .normal : textSize)
     }
 
     private var isPhone: Bool { sizeClass == .compact }
@@ -337,7 +408,7 @@ struct POSView: View {
     private var gridColumns: [GridItem] {
         isPhone
             ? [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)]
-            : [GridItem(.adaptive(minimum: 190), spacing: 14)]
+            : [GridItem(.adaptive(minimum: textSize.tileMinWidth), spacing: 14)]
     }
 
     /// A dropdown, not a row of chips. The chip row needed a long-press to star
@@ -574,16 +645,18 @@ struct POSView: View {
                 Text(item.name)
                     .font(isPhone ? .caption : .subheadline).fontWeight(.semibold)
                     .foregroundColor(.primary)
-                    .lineLimit(2)
+                    .lineLimit(isPhone ? 2 : textSize.nameLines)
                     .minimumScaleFactor(0.85)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
                 if let chip = only?.chip, !chip.isEmpty {
+                    // The size is what tells these tiles apart, so at bigger text it
+                    // wraps rather than being cut off.
                     Text(chip)
                         .font(.caption).fontWeight(.bold)
                         .foregroundColor(accent)
-                        .lineLimit(1)
+                        .lineLimit(isPhone || textSize.steps <= 0 ? 1 : 2)
                         .padding(.top, 2)
                 }
 
@@ -602,18 +675,21 @@ struct POSView: View {
                         .font(.subheadline).fontWeight(.bold)
                         .foregroundColor(accent)
                     Spacer()
-                    ZStack {
-                        Circle()
-                            .fill(count > 0 ? accent : Color.primary)
+                    if count > 0 {
+                        // A circle for one digit; it stretches rather than lets "12"
+                        // spill out when the text is big.
+                        Text("\(count)")
+                            .font(.caption).fontWeight(.heavy).foregroundColor(.white)
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .frame(minWidth: 30, minHeight: 30)
+                            .background(Capsule().fill(accent))
+                    } else {
+                        Image(systemName: "plus")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundColor(Color(.systemBackground))
                             .frame(width: 30, height: 30)
-                        if count > 0 {
-                            Text("\(count)")
-                                .font(.caption).fontWeight(.heavy).foregroundColor(.white)
-                        } else {
-                            Image(systemName: "plus")
-                                .font(.system(size: 13, weight: .bold))
-                                .foregroundColor(Color(.systemBackground))
-                        }
+                            .background(Circle().fill(Color.primary))
                     }
                 }
                 .padding(.top, 8)
@@ -678,6 +754,8 @@ struct POSView: View {
                     VStack(spacing: 10) {
                         ForEach(lines) { line in ticketRow(line) }
                     }
+                    // Follows the setting, but only so far: the panel is 340 wide.
+                    .registerTextSize(textSize, cap: 2)
                     .padding(.horizontal, 16)
                 }
             }
@@ -1147,37 +1225,68 @@ struct POSView: View {
         sale.items.map { "\($0.quantity ?? 1)× \($0.name)" }.joined(separator: ", ")
     }
 
+    @ViewBuilder
     private func ticketRow(_ line: Line) -> some View {
-        HStack(spacing: 10) {
-            VStack(alignment: .leading, spacing: 2) {
-                Text(line.name).font(.subheadline).lineLimit(2)
-                Text(String(format: "$%.2f", line.price))
-                    .font(.caption2).foregroundColor(.secondary)
-            }
-            Spacer()
-            HStack(spacing: 12) {
-                Button {
-                    withAnimation(.spring(duration: 0.2)) { bump(line, by: -1) }
-                } label: {
-                    Image(systemName: "minus.circle.fill")
-                        .font(.title3).foregroundColor(.secondary)
+        if textSize.steps > 0 {
+            // Bigger text gives the name a line of its own. Squeezed between the
+            // stepper and the total it was cut to "Chicken Yellow Cur…".
+            VStack(alignment: .leading, spacing: 4) {
+                Text(line.name).font(.subheadline).lineLimit(3)
+                HStack(spacing: 10) {
+                    ticketUnitPrice(line)
+                    Spacer()
+                    ticketStepper(line)
+                    ticketLineTotal(line)
                 }
-                .buttonStyle(.plain)
-                Text("\(line.quantity)")
-                    .font(.subheadline).fontWeight(.semibold).monospacedDigit()
-                    .frame(minWidth: 18)
-                Button {
-                    withAnimation(.spring(duration: 0.2)) { bump(line, by: 1) }
-                } label: {
-                    Image(systemName: "plus.circle.fill")
-                        .font(.title3).foregroundColor(gold)
-                }
-                .buttonStyle(.plain)
             }
-            Text(String(format: "$%.2f", line.price * Double(line.quantity)))
-                .font(.subheadline).fontWeight(.semibold).monospacedDigit()
-                .frame(minWidth: 62, alignment: .trailing)
+        } else {
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(line.name).font(.subheadline).lineLimit(2)
+                    ticketUnitPrice(line)
+                }
+                Spacer()
+                ticketStepper(line)
+                ticketLineTotal(line)
+            }
         }
+    }
+
+    private func ticketUnitPrice(_ line: Line) -> some View {
+        Text(String(format: "$%.2f", line.price))
+            .font(.caption2).foregroundColor(.secondary)
+    }
+
+    private func ticketStepper(_ line: Line) -> some View {
+        HStack(spacing: 12) {
+            Button {
+                withAnimation(.spring(duration: 0.2)) { bump(line, by: -1) }
+            } label: {
+                Image(systemName: "minus.circle.fill")
+                    .font(.title3).foregroundColor(.secondary)
+            }
+            .buttonStyle(.plain)
+            // Never wraps: "11" was splitting into two stacked digits when the
+            // name and the total used up the row.
+            Text("\(line.quantity)")
+                .font(.subheadline).fontWeight(.semibold).monospacedDigit()
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 18)
+            Button {
+                withAnimation(.spring(duration: 0.2)) { bump(line, by: 1) }
+            } label: {
+                Image(systemName: "plus.circle.fill")
+                    .font(.title3).foregroundColor(gold)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func ticketLineTotal(_ line: Line) -> some View {
+        Text(String(format: "$%.2f", line.price * Double(line.quantity)))
+            .font(.subheadline).fontWeight(.semibold).monospacedDigit()
+            .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+            .frame(minWidth: 62, alignment: .trailing)
     }
 
     private func bump(_ line: Line, by delta: Int) {
@@ -1447,7 +1556,10 @@ struct POSView: View {
                                 } label: {
                                     Group {
                                         if count > 0 {
+                                            // Shrinks to stay inside the 34pt circle.
                                             Text("\(count)").font(.subheadline).fontWeight(.heavy)
+                                                .lineLimit(1).minimumScaleFactor(0.6)
+                                                .frame(width: 30)
                                         } else {
                                             Image(systemName: "plus").font(.subheadline.bold())
                                         }
