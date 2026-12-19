@@ -1,8 +1,9 @@
 import SwiftUI
 
-/// Takes an order over the phone. Browsing-first: the whole menu is on screen and
-/// every dish adds with one tap, the way the customer-facing menu works. Customer
-/// details come after, once the food is down.
+/// Takes an order over the phone. Browsing-first: every category is a heading you
+/// tap to open (they all start closed, so the screen is a short list instead of a
+/// long scroll) and every dish adds with one tap, the way the customer-facing menu
+/// works. Customer details come after, once the food is down.
 ///
 /// Writes the same shape the web checkout writes (src/pages/Checkout.jsx +
 /// ItemCustomizationModal.jsx), so phone orders are indistinguishable from web
@@ -52,6 +53,11 @@ struct PhoneOrderView: View {
     @State private var selectedCategory: String? = nil
     @State private var searchText = ""
     @State private var showDetails = false
+    /// Categories the user has opened. Empty to start with: every category is closed
+    /// until its heading is tapped, so a long menu is a short list of headings rather
+    /// than a long scroll. It lives here, not in a row, so adding a dish, going to
+    /// step 2 and back, or a menu refresh never opens or closes anything by itself.
+    @State private var expandedGroups: Set<String> = []
     // The CUSTOM ITEM box: anything not on the menu.
     @State private var customName = ""
     @State private var customQty = "1"
@@ -105,6 +111,32 @@ struct PhoneOrderView: View {
             g.items = items
             return g
         }
+    }
+
+    /// Searching, or picking one category with the buttons at the top, is asking to
+    /// see dishes, so those are always shown open (with a plain heading). Clear the
+    /// search or tap All and each category goes back to whatever it was.
+    private var isFiltering: Bool { selectedCategory != nil || !searchText.isEmpty }
+
+    private func isOpen(_ group: MenuService.CategoryGroup) -> Bool {
+        isFiltering || expandedGroups.contains(group.name)
+    }
+
+    private func toggle(_ group: MenuService.CategoryGroup) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if expandedGroups.contains(group.name) {
+                expandedGroups.remove(group.name)
+            } else {
+                expandedGroups.insert(group.name)
+            }
+        }
+    }
+
+    /// How many of this category's dishes are already in the order, so a closed
+    /// heading still shows that something is in there.
+    private func quantityInOrder(from group: MenuService.CategoryGroup) -> Int {
+        let ids = Set(group.items.map(\.id))
+        return lines.reduce(0) { $0 + (ids.contains($1.itemID) ? $1.quantity : 0) }
     }
 
     var body: some View {
@@ -170,8 +202,9 @@ struct PhoneOrderView: View {
 
     private var menuList: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 20) {
+            LazyVStack(alignment: .leading, spacing: 12) {
                 customItemBox
+                    .padding(.bottom, 8)
 
                 if menu.isLoading && menu.items.isEmpty {
                     HStack { Spacer(); ProgressView("Loading menu…"); Spacer() }
@@ -179,24 +212,16 @@ struct PhoneOrderView: View {
                 }
                 ForEach(visibleGroups) { group in
                     VStack(alignment: .leading, spacing: 10) {
-                        HStack(spacing: 8) {
-                            Text(group.icon).font(.title3)
-                            Text(group.name)
-                                .font(.headline).fontWeight(.heavy)
-                            Spacer()
-                            Text("\(group.items.count)")
-                                .font(.caption2).fontWeight(.bold)
-                                .foregroundColor(.secondary)
-                                .padding(.horizontal, 8).padding(.vertical, 3)
-                                .background(Color(.tertiarySystemFill))
-                                .clipShape(Capsule())
-                        }
-                        .padding(.horizontal, 4)
+                        categoryHeader(group)
 
-                        ForEach(group.items) { item in
-                            dishRow(item)
+                        if isOpen(group) {
+                            ForEach(group.items) { item in
+                                dishRow(item)
+                            }
                         }
                     }
+                    // Room between one open category and the next heading.
+                    .padding(.bottom, isOpen(group) ? 10 : 0)
                 }
             }
             .padding(.horizontal)
@@ -206,6 +231,68 @@ struct PhoneOrderView: View {
         .background(Color(.systemGroupedBackground))
         // The number pad has no Return key on a phone; dragging the list puts it away.
         .scrollDismissesKeyboard(.interactively)
+    }
+
+    /// The category's heading. A whole-row button with a caret on the right: tap it to
+    /// open or close the category. While searching, or with one category picked in
+    /// the buttons at the top, the dishes are already what was asked for, so it is a
+    /// plain heading with no caret and nothing to tap.
+    @ViewBuilder
+    private func categoryHeader(_ group: MenuService.CategoryGroup) -> some View {
+        let open = isOpen(group)
+        let inOrder = quantityInOrder(from: group)
+
+        let row = HStack(spacing: 8) {
+            Text(group.icon).font(.title3)
+            Text(group.name)
+                .font(.headline).fontWeight(.heavy)
+                .foregroundColor(.primary)
+                .lineLimit(1)
+            Spacer(minLength: 8)
+            // A closed category must still say that something in it is already ordered.
+            if inOrder > 0 {
+                Text("\(inOrder) in order")
+                    .font(.caption2).fontWeight(.bold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 3)
+                    .background(gold)
+                    .clipShape(Capsule())
+            }
+            Text("\(group.items.count)")
+                .font(.caption2).fontWeight(.bold)
+                .foregroundColor(.secondary)
+                .padding(.horizontal, 8).padding(.vertical, 3)
+                .background(Color(.tertiarySystemFill))
+                .clipShape(Capsule())
+            if !isFiltering {
+                Image(systemName: open ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.secondary)
+                    .frame(width: 24, height: 24)
+            }
+        }
+
+        if isFiltering {
+            row.padding(.horizontal, 4)
+        } else {
+            Button { toggle(group) } label: {
+                row
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 52)
+                    .background(
+                        RoundedRectangle(cornerRadius: 14)
+                            .fill(Color(.secondarySystemGroupedBackground))
+                    )
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(group.name), \(group.items.count) \(group.items.count == 1 ? "dish" : "dishes")"
+                                + (inOrder > 0 ? ", \(inOrder) in the order" : ""))
+            .accessibilityValue(open ? "Open" : "Closed")
+            .accessibilityHint(open ? "Closes this category" : "Opens this category")
+            .accessibilityAddTraits(.isHeader)
+        }
     }
 
     // MARK: - Custom item

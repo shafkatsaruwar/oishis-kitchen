@@ -843,6 +843,10 @@ private struct LabelDishPicker: View {
 
     @Environment(\.dismiss) private var dismiss
     @State private var searchText = ""
+    /// Categories opened by hand. Empty to start with, so every category is closed
+    /// and the picker is a short list of headings, not one long scroll. This is a
+    /// sheet, so each time it is shown it starts closed again.
+    @State private var expanded: Set<String> = []
 
     private let spiceLabels = ["No Spice", "Mild", "Medium", "Spicy", "Extra Hot"]
 
@@ -880,29 +884,84 @@ private struct LabelDishPicker: View {
         }
     }
 
+    /// Typing in the search box is asking to see dishes, so matches are shown open
+    /// under a plain heading. Clear it and each category goes back to how it was.
+    private var isSearching: Bool { !searchText.isEmpty }
+
+    private func toggle(_ group: MenuService.CategoryGroup) {
+        withAnimation(.easeInOut(duration: 0.2)) {
+            if expanded.contains(group.name) {
+                expanded.remove(group.name)
+            } else {
+                expanded.insert(group.name)
+            }
+        }
+    }
+
+    /// The category as the first row of its card: tap anywhere on it to open or close.
+    private func categoryRow(_ group: MenuService.CategoryGroup) -> some View {
+        let open = expanded.contains(group.name)
+        return Button { toggle(group) } label: {
+            HStack(spacing: 8) {
+                Text("\(group.icon) \(group.name)")
+                    .font(.headline)
+                    .foregroundColor(.primary)
+                Spacer()
+                Text("\(group.items.count)")
+                    .font(.subheadline).foregroundColor(.secondary)
+                Image(systemName: open ? "chevron.up" : "chevron.down")
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundColor(.secondary)
+                    .frame(width: 24, height: 24)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(group.name), \(group.items.count) \(group.items.count == 1 ? "dish" : "dishes")")
+        .accessibilityValue(open ? "Open" : "Closed")
+        .accessibilityHint(open ? "Closes this category" : "Opens this category")
+        .accessibilityAddTraits(.isHeader)
+    }
+
+    @ViewBuilder
+    private func dishRows(_ group: MenuService.CategoryGroup) -> some View {
+        ForEach(group.items) { item in
+            ForEach(entries(for: item)) { entry in
+                Button {
+                    let spice = min(max(item.spiceLevel, 0), 4)
+                    onPick(entry.name,
+                           item.spiceLevel > 0 ? "Spice Level: \(spiceLabels[spice])" : nil,
+                           entry.price)
+                    dismiss()
+                } label: {
+                    HStack {
+                        Text(entry.name).foregroundColor(.primary)
+                        Spacer()
+                        Text(String(format: "$%.2f", entry.price))
+                            .foregroundColor(.secondary).monospacedDigit()
+                        Image(systemName: "plus.circle.fill")
+                            .foregroundColor(Color(red: 0.788, green: 0.659, blue: 0.298))
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         NavigationStack {
             List {
                 ForEach(groups) { group in
-                    Section("\(group.icon) \(group.name)") {
-                        ForEach(group.items) { item in
-                            ForEach(entries(for: item)) { entry in
-                                Button {
-                                    let spice = min(max(item.spiceLevel, 0), 4)
-                                    onPick(entry.name,
-                                           item.spiceLevel > 0 ? "Spice Level: \(spiceLabels[spice])" : nil,
-                                           entry.price)
-                                    dismiss()
-                                } label: {
-                                    HStack {
-                                        Text(entry.name).foregroundColor(.primary)
-                                        Spacer()
-                                        Text(String(format: "$%.2f", entry.price))
-                                            .foregroundColor(.secondary).monospacedDigit()
-                                        Image(systemName: "plus.circle.fill")
-                                            .foregroundColor(Color(red: 0.788, green: 0.659, blue: 0.298))
-                                    }
-                                }
+                    if isSearching {
+                        Section("\(group.icon) \(group.name)") {
+                            dishRows(group)
+                        }
+                    } else {
+                        Section {
+                            categoryRow(group)
+                            if expanded.contains(group.name) {
+                                dishRows(group)
                             }
                         }
                     }
