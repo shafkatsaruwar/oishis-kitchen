@@ -792,6 +792,7 @@ struct POSView: View {
                     .monospacedDigit()
                     .minimumScaleFactor(0.5).lineLimit(1)
                     .foregroundColor(tint)
+                changeBreakdownRow(sale.changeCents, big: big)
             } else {
                 Label("Paid", systemImage: "checkmark.circle.fill")
                     .font(.system(size: big ? 44 : 30, weight: .heavy, design: .rounded))
@@ -808,6 +809,42 @@ struct POSView: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// How to count the change out: dollars, quarters, dimes, nickels, pennies, in
+    /// the same place every time so the eye learns where to look. A denomination
+    /// that is not needed keeps its place but fades, so "0 dimes" is still a fact
+    /// you can see rather than a gap you have to interpret.
+    private func changeBreakdownRow(_ cents: Int, big: Bool) -> some View {
+        let b = SaleMath.changeBreakdown(cents: cents)
+        let tiles: [(count: Int, one: String, many: String)] = [
+            (b.dollars, "dollar", "dollars"),
+            (b.quarters, "quarter", "quarters"),
+            (b.dimes, "dime", "dimes"),
+            (b.nickels, "nickel", "nickels"),
+            (b.pennies, "penny", "pennies"),
+        ]
+        return HStack(spacing: big ? 6 : 4) {
+            ForEach(Array(tiles.enumerated()), id: \.offset) { _, tile in
+                let name = tile.count == 1 ? tile.one : tile.many
+                VStack(spacing: 0) {
+                    Text("\(tile.count)")
+                        .font(.system(size: big ? 34 : 24, weight: .heavy, design: .rounded))
+                        .monospacedDigit()
+                        .minimumScaleFactor(0.55).lineLimit(1)
+                    Text(name)
+                        .font(big ? .caption : .caption2).fontWeight(.semibold)
+                        .minimumScaleFactor(0.7).lineLimit(1)
+                }
+                .foregroundColor(tile.count > 0 ? .primary : .secondary)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, big ? 8 : 5)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.systemBackground)))
+                .opacity(tile.count > 0 ? 1 : 0.35)
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("\(tile.count) \(name)")
+            }
+        }
+    }
+
     /// Once the next customer's first item is on the ticket the big card gives way
     /// to this: the change is still there to check, but out of the way.
     private func lastSaleStrip(_ sale: LastSale) -> some View {
@@ -818,6 +855,8 @@ struct POSView: View {
                 if sale.changeCents > 0 {
                     Text("change \(SaleMath.money(sale.changeCents))")
                         .font(.caption.weight(.bold)).foregroundColor(deepOrange)
+                    Text(SaleMath.changeBreakdown(cents: sale.changeCents).spoken)
+                        .font(.caption2).foregroundColor(.secondary)
                 }
             }
             Spacer(minLength: 4)
@@ -841,8 +880,13 @@ struct POSView: View {
                   systemImage: "checkmark.circle.fill")
                 .font(.caption).foregroundColor(deepGreen)
         case .queued:
-            Label(compact ? "Saved on device" : "No signal: saved on this device, sends when back online",
-                  systemImage: "wifi.slash")
+            // Signed out is not "no signal": telling the cashier to chase Wi-Fi
+            // would waste the one minute they have.
+            let signedOut = service.sessionNeedsSignIn
+            Label(compact ? "Saved on device"
+                          : (signedOut ? "Signed out: saved on this device, sends after you sign in"
+                                       : "No signal: saved on this device, sends when back online"),
+                  systemImage: signedOut ? "person.crop.circle.badge.exclamationmark" : "wifi.slash")
                 .font(.caption).foregroundColor(deepOrange)
                 .multilineTextAlignment(.center)
         case .failed:

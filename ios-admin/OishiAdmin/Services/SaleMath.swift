@@ -25,6 +25,46 @@ enum SaleMath {
         max(0, tenderedCents - totalCents)
     }
 
+    /// What to count out for an amount of change: whole dollars, then quarters,
+    /// dimes, nickels and pennies, using the fewest pieces. Taking the biggest
+    /// coin first is optimal for US coins.
+    struct ChangeBreakdown: Equatable {
+        var dollars = 0
+        var quarters = 0
+        var dimes = 0
+        var nickels = 0
+        var pennies = 0
+
+        var totalCents: Int { dollars * 100 + quarters * 25 + dimes * 10 + nickels * 5 + pennies }
+
+        /// "14 dollars · 1 quarter · 1 penny" — only what is actually handed over.
+        var spoken: String {
+            func part(_ n: Int, _ one: String, _ many: String) -> String? {
+                n == 0 ? nil : "\(n) \(n == 1 ? one : many)"
+            }
+            return [
+                part(dollars, "dollar", "dollars"),
+                part(quarters, "quarter", "quarters"),
+                part(dimes, "dime", "dimes"),
+                part(nickels, "nickel", "nickels"),
+                part(pennies, "penny", "pennies"),
+            ]
+            .compactMap { $0 }
+            .joined(separator: " · ")
+        }
+    }
+
+    static func changeBreakdown(cents: Int) -> ChangeBreakdown {
+        var left = max(0, cents)
+        var out = ChangeBreakdown()
+        out.dollars = left / 100;  left %= 100
+        out.quarters = left / 25;  left %= 25
+        out.dimes = left / 10;     left %= 10
+        out.nickels = left / 5;    left %= 5
+        out.pennies = left
+        return out
+    }
+
     /// The bills a customer is likely to hand over, after the exact amount: the
     /// next $1, $5, $10 and $20 up from the total, then $50 and $100. Only
     /// amounts above the total survive, repeats are dropped, and at most `limit`
