@@ -58,6 +58,8 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
   const [chosenSpice, setChosenSpice] = useState({});
   const [category, setCategory] = useState(null);
   const [search, setSearch] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customPrice, setCustomPrice] = useState('');
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -163,6 +165,35 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
     });
   };
 
+  // Anything not on the menu: any name, any price, no minimum.
+  const customAmount = parseFloat(customPrice);
+  const canAddCustom = customName.trim() !== '' && customAmount > 0;
+  const customLines = lines.filter((l) => l.variantKey === 'custom');
+
+  const addCustom = () => {
+    if (!canAddCustom) return;
+    setLines((prev) => [
+      ...prev,
+      {
+        itemId: `custom-${Date.now()}`,
+        variantKey: 'custom',
+        name: customName.trim(),
+        price: round2(customAmount),
+        quantity: 1,
+        spice: null,
+      },
+    ]);
+    setCustomName('');
+    setCustomPrice('');
+  };
+
+  const bumpCustom = (itemId, delta) =>
+    setLines((prev) =>
+      prev
+        .map((l) => (l.itemId === itemId ? { ...l, quantity: l.quantity + delta } : l))
+        .filter((l) => l.quantity > 0)
+    );
+
   const canSave = customerName.trim() && customerPhone.trim() && lines.length > 0 && !isSaving;
 
   const save = async () => {
@@ -266,6 +297,65 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
               placeholder="Search dishes"
               className="mb-2"
             />
+
+            <div className="rounded-lg border border-dashed border-amber-300 bg-amber-50/50 p-3 mb-2">
+              <p className="text-xs font-semibold text-gray-500 mb-2">CUSTOM ITEM</p>
+              <div className="flex gap-2">
+                <Input
+                  value={customName}
+                  onChange={(e) => setCustomName(e.target.value)}
+                  placeholder="Anything not on the menu"
+                  aria-label="Custom item name"
+                  className="flex-1 bg-white"
+                />
+                <Input
+                  type="number"
+                  inputMode="decimal"
+                  step="0.01"
+                  min="0"
+                  value={customPrice}
+                  onChange={(e) => setCustomPrice(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && addCustom()}
+                  placeholder="$0.00"
+                  aria-label="Custom item price"
+                  className="w-24 bg-white"
+                />
+                <Button
+                  onClick={addCustom}
+                  disabled={!canAddCustom}
+                  className="bg-amber-500 hover:bg-amber-600 text-white"
+                >
+                  Add
+                </Button>
+              </div>
+              {customLines.length > 0 && (
+                <div className="mt-2 divide-y divide-amber-100">
+                  {customLines.map((l) => (
+                    <div key={l.itemId} className="flex items-center gap-2 py-1.5 text-sm">
+                      <span className="flex-1 min-w-0 truncate text-gray-900">{l.name}</span>
+                      <span className="text-amber-600 font-semibold tabular-nums">
+                        ${l.price.toFixed(2)}
+                      </span>
+                      <button
+                        onClick={() => bumpCustom(l.itemId, -1)}
+                        className="text-amber-600"
+                        aria-label={`One fewer ${l.name}`}
+                      >
+                        <Minus className="w-5 h-5" />
+                      </button>
+                      <span className="w-6 text-center font-bold tabular-nums">{l.quantity}</span>
+                      <button
+                        onClick={() => bumpCustom(l.itemId, 1)}
+                        className="text-amber-600"
+                        aria-label={`One more ${l.name}`}
+                      >
+                        <Plus className="w-5 h-5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="space-y-4">
               {visible.map((group) => (

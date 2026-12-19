@@ -1,15 +1,82 @@
-import React from 'react';
+import { useState } from 'react';
 import { motion } from 'framer-motion';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { ShoppingCart, Trash2, Plus, Minus, ArrowRight, AlertCircle } from 'lucide-react';
+import { Trash2, Plus, Minus, ArrowRight, AlertCircle } from 'lucide-react';
 import { useCart } from '../components/ordering/CartContext';
 import { Link } from 'react-router-dom';
 import { createPageUrl } from '../utils';
+import { useAuth } from '@/lib/AuthContext';
+import { ADMIN_EMAIL } from '@/lib/supabase';
+import { toast } from 'sonner';
+
+/** Admin-only: put anything in the cart at any price, then check out as usual. */
+function AdminCustomItem() {
+  const { addToCart } = useCart();
+  const [name, setName] = useState('');
+  const [price, setPrice] = useState('');
+  const amount = parseFloat(price);
+  const valid = name.trim() !== '' && amount > 0;
+
+  const add = () => {
+    if (!valid) return;
+    addToCart({
+      name: name.trim(),
+      price: Math.round(amount * 100) / 100,
+      quantity: 1,
+      minQty: 1,
+      special_instructions: '',
+    });
+    toast.success(`Added ${name.trim()} to cart`);
+    setName('');
+    setPrice('');
+  };
+
+  return (
+    <Card className="border-2 border-dashed border-amber-300 bg-amber-50/60 shadow-none text-left">
+      <CardContent className="p-5">
+        <p className="text-xs font-bold tracking-wide text-amber-700 mb-1">ADMIN · CUSTOM ITEM</p>
+        <p className="text-sm text-gray-600 mb-3">
+          Only you see this. Add anything at any price, then check out.
+        </p>
+        <div className="flex gap-2">
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Catering setup fee"
+            aria-label="Custom item name"
+            className="flex-1 bg-white"
+          />
+          <Input
+            type="number"
+            inputMode="decimal"
+            step="0.01"
+            min="0"
+            value={price}
+            onChange={(e) => setPrice(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && add()}
+            placeholder="$0.00"
+            aria-label="Custom item price"
+            className="w-28 bg-white"
+          />
+          <Button
+            onClick={add}
+            disabled={!valid}
+            className="bg-amber-500 hover:bg-amber-600 text-white"
+          >
+            Add
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
 
 export default function Cart() {
   const { cart, updateQuantity, removeFromCart, getCartTotal, clearCart } = useCart();
+  const { user } = useAuth();
+  const isAdmin = user?.email === ADMIN_EMAIL;
 
   const TAX_RATE = 0; // taxes removed
   const subtotal = getCartTotal();
@@ -34,6 +101,11 @@ export default function Cart() {
               Browse Menu
             </Button>
           </Link>
+          {isAdmin && (
+            <div className="mt-10 max-w-lg mx-auto">
+              <AdminCustomItem />
+            </div>
+          )}
         </motion.div>
       </div>
     );
@@ -118,6 +190,8 @@ export default function Cart() {
                 </Card>
               </motion.div>
             ))}
+
+            {isAdmin && <AdminCustomItem />}
 
             <div className="flex justify-between items-center pt-4">
               <Link to={createPageUrl('OrderOnline')}>
