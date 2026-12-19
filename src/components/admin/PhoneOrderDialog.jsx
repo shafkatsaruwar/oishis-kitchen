@@ -60,6 +60,7 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
   const [search, setSearch] = useState('');
   const [customName, setCustomName] = useState('');
   const [customPrice, setCustomPrice] = useState('');
+  const [customQty, setCustomQty] = useState('1');
 
   const [customerName, setCustomerName] = useState('');
   const [customerPhone, setCustomerPhone] = useState('');
@@ -167,7 +168,9 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
 
   // Anything not on the menu: any name, any price, no minimum.
   const customAmount = parseFloat(customPrice);
-  const canAddCustom = customName.trim() !== '' && customAmount > 0;
+  const customCount = Number(customQty);
+  const canAddCustom =
+    customName.trim() !== '' && customAmount > 0 && Number.isInteger(customCount) && customCount >= 1;
   const customLines = lines.filter((l) => l.variantKey === 'custom');
 
   const addCustom = () => {
@@ -179,12 +182,13 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
         variantKey: 'custom',
         name: customName.trim(),
         price: round2(customAmount),
-        quantity: 1,
+        quantity: customCount,
         spice: null,
       },
     ]);
     setCustomName('');
     setCustomPrice('');
+    setCustomQty('1');
   };
 
   const bumpCustom = (itemId, delta) =>
@@ -307,6 +311,19 @@ export default function PhoneOrderDialog({ isOpen, onClose, onCreated }) {
                   placeholder="Anything not on the menu"
                   aria-label="Custom item name"
                   className="flex-1 bg-white"
+                />
+                <Input
+                  type="number"
+                  inputMode="numeric"
+                  step="1"
+                  min="1"
+                  value={customQty}
+                  onChange={(e) => setCustomQty(e.target.value)}
+                  onKeyDown={(e) => e.key === 'Enter' && addCustom()}
+                  placeholder="Qty"
+                  aria-label="Custom item quantity"
+                  title="Quantity"
+                  className="w-16 bg-white"
                 />
                 <Input
                   type="number"
