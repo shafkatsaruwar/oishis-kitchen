@@ -36,6 +36,7 @@
 		F34592F77B7BBA346267D8E2 /* GroceryListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 68B35DDE3A553BD01B14210A /* GroceryListView.swift */; };
 		E880C1BEEEA14865A52C57FC /* TodoListView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 90B6E71874B8428CADBE874A /* TodoListView.swift */; };
 		8D784C14C2114EC0983E85CC /* WalkInsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8F08285D976E4456A81B6011 /* WalkInsView.swift */; };
+		C3D81F6A29B405E7A1F3C860 /* SaleMath.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C2E91D4A8F3056D1E7A942 /* SaleMath.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -69,6 +70,7 @@
 		C32E0093C997E6AD65487C10 /* CalendarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CalendarView.swift; sourceTree = "<group>"; };
 		CC204FE7C360C98DEF882C7E /* OrderDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OrderDetailView.swift; sourceTree = "<group>"; };
 		E8127A0E456E055C88C195EA /* CashPaymentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CashPaymentView.swift; sourceTree = "<group>"; };
+		B7C2E91D4A8F3056D1E7A942 /* SaleMath.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SaleMath.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -155,6 +157,7 @@
 				1C5D2DECA4D30ACA5EF19CDB /* MenuService.swift */,
 				9ABEDFD203D5959A3AF310AA /* NotificationManager.swift */,
 				41FA02C16B153160DB6836F9 /* SupabaseService.swift */,
+				B7C2E91D4A8F3056D1E7A942 /* SaleMath.swift */,
 			);
 			path = Services;
 			sourceTree = "<group>";
@@ -241,6 +244,7 @@
 				F34592F77B7BBA346267D8E2 /* GroceryListView.swift in Sources */,
 				E880C1BEEEA14865A52C57FC /* TodoListView.swift in Sources */,
 				8D784C14C2114EC0983E85CC /* WalkInsView.swift in Sources */,
+				C3D81F6A29B405E7A1F3C860 /* SaleMath.swift in Sources */,
 				ADC91EA249B77F0B1077522F /* LabelPrintView.swift in Sources */,
 				CF5890426E2C055E6DB034F7 /* MenuItem.swift in Sources */,
 				1BFC4C6D6FD25766E909A393 /* MenuService.swift in Sources */,

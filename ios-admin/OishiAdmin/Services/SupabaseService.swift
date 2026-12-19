@@ -16,6 +16,18 @@ class SupabaseService: ObservableObject {
     /// Sales rung while the insert could not reach Supabase. Kept on disk so a
     /// crash, a force-quit or a flat battery does not take the day's takings.
     @Published private(set) var pendingSales: [QueuedSale] = []
+    /// Sales the server refused. Each stays on screen, and on disk, until the
+    /// vendor says it has been written down — it is the only record of money
+    /// taken that never reached the database.
+    @Published private(set) var failedSales: [FailedSale] = []
+    /// What each recent sale is doing, by order number. The register reads this
+    /// for the small saving / saved / not-saved line under the change.
+    @Published private(set) var saleStates: [String: SaleState] = [:]
+    /// Set when the server refused our login while sales were waiting. They stay
+    /// on the device; the register offers a way to sign in again.
+    @Published private(set) var sessionNeedsSignIn = false
+    /// How sales reach the server. A property only so a test can stand in for it.
+    var transport: SaleTransport
     /// Set by hand at the stall. Skips the network for sales entirely rather
     /// than waiting for each one to fail — on a weak tower a failing insert can
     /// hang for the best part of a minute, per customer.
@@ -35,24 +47,70 @@ class SupabaseService: ObservableObject {
     private var realtimeTask: Task<Void, Never>?
     private var refreshTimer: Timer?
     private var fetchesInFlight = 0
+    /// Sales being sent right now, so a retry never races the first attempt.
+    private var sending: Set<String> = []
+    /// Sales rung this session that have not been sent yet. Anything else going out
+    /// may already have landed, so it is looked up before it is sent again.
+    private var untried: Set<String> = []
+    private var recentSaleIDs: [String] = []
+    private var flushing = false
+    private var didLoadQueue = false
 
     /// Sign-in state. Under RLS, writes only succeed for the signed-in admin;
     /// reads of public data work either way.
     @Published var isSignedIn = false
     @Published var authChecked = false
 
-    private init() {}
+    private init() {
+        transport = LiveSaleTransport(client: client)
+    }
 
     // MARK: - Auth
 
+    /// A session in the keychain is enough to open the register.
+    ///
+    /// The access token lasts about an hour, so almost every cold launch has to
+    /// refresh it — over the network. This used to treat any failure there as
+    /// "signed out", which put the login wall up on a stall with one bar of signal,
+    /// and signing back in needs an email, which needs signal too. So: trust the
+    /// keychain, refresh behind it, and sign out only when the server itself says
+    /// the session is dead. A failed refresh leaves the stored session untouched,
+    /// and it is retried on the next request.
     func restoreSession() async {
+        guard client.auth.currentSession != nil else {
+            isSignedIn = false
+            authChecked = true
+            return
+        }
+        isSignedIn = true
+        authChecked = true
         do {
             _ = try await client.auth.session
-            isSignedIn = true
         } catch {
-            isSignedIn = false
+            if Self.serverRefusedSession(error) { isSignedIn = false }
         }
-        authChecked = true
+    }
+
+    /// True only for an answer from the server that the session is finished — a
+    /// rejected refresh token. Never for a request that did not get an answer.
+    private static func serverRefusedSession(_ error: Error) -> Bool {
+        guard let auth = error as? AuthError else { return false }
+        switch auth {
+        case .sessionMissing:
+            return true
+        case .api(_, _, _, let response):
+            let status = response.statusCode
+            return (400..<500).contains(status) && status != 408 && status != 429
+        default:
+            return false
+        }
+    }
+
+    /// Signing in clears the "login refused" flag and sends whatever waited for it.
+    private func didSignIn() {
+        isSignedIn = true
+        sessionNeedsSignIn = false
+        Task { await flushPendingSales() }
     }
 
     /// Emails a 6-digit code. Works for accounts created through Google on the
@@ -67,13 +125,13 @@ class SupabaseService: ObservableObject {
 
     func verifyEmailCode(email: String, code: String) async throws {
         try await client.auth.verifyOTP(email: email, token: code, type: .email)
-        isSignedIn = true
+        didSignIn()
     }
 
     /// Kept for an account that does have a password set.
     func signIn(email: String, password: String) async throws {
         try await client.auth.signIn(email: email, password: password)
-        isSignedIn = true
+        didSignIn()
     }
 
     func signOut() async {
@@ -404,7 +462,12 @@ class SupabaseService: ObservableObject {
         refreshTimer?.invalidate()
         Task { await flushPendingSales() }
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
-            Task { await self?.fetchOrders() }
+            // Sales waiting on the device go out as soon as there is signal again,
+            // not only when someone taps the badge.
+            Task {
+                await self?.flushPendingSales()
+                await self?.fetchOrders()
+            }
         }
 
         realtimeTask?.cancel()
@@ -790,11 +853,26 @@ class SupabaseService: ObservableObject {
         return dir.appendingPathComponent("pending-sales.json")
     }
 
+    private static var failedURL: URL {
+        let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent("rejected-sales.json")
+    }
+
     func loadPendingSales() {
-        guard let data = try? Data(contentsOf: Self.queueURL),
-              let queued = try? JSONDecoder().decode([QueuedSale].self, from: data)
-        else { return }
-        pendingSales = queued
+        // Once per launch. The register's .task can run again when the view comes
+        // back, and re-reading the file then would overwrite sales rung since
+        // with whatever the disk held at launch.
+        guard !didLoadQueue else { return }
+        didLoadQueue = true
+        if let data = try? Data(contentsOf: Self.queueURL),
+           let queued = try? JSONDecoder().decode([QueuedSale].self, from: data) {
+            pendingSales = queued
+        }
+        if let data = try? Data(contentsOf: Self.failedURL),
+           let failed = try? JSONDecoder().decode([FailedSale].self, from: data) {
+            failedSales = failed
+        }
     }
 
     private func writeQueue() {
@@ -802,10 +880,29 @@ class SupabaseService: ObservableObject {
         try? data.write(to: Self.queueURL, options: .atomic)
     }
 
-    /// Rings a counter sale. Returns whether it reached the server; either way
-    /// the sale is kept, because at a stall a failed insert must not mean a
-    /// customer who has paid and has no order.
-    func recordSale(
+    private func writeFailed() {
+        guard let data = try? JSONEncoder().encode(failedSales) else { return }
+        try? data.write(to: Self.failedURL, options: .atomic)
+    }
+
+    /// Sales on the device that are not simply mid-send — what the "to sync"
+    /// badge counts. Counting the one being sent would flash an orange badge
+    /// after every single sale.
+    var waitingToSync: [QueuedSale] {
+        pendingSales.filter { saleStates[$0.id] != .saving }
+    }
+
+    // MARK: - Ringing a sale
+
+    /// Rings a counter sale and returns at once. It never waits on the network.
+    ///
+    /// The sale is written to disk before anything is sent, so a crash, a flat
+    /// battery or a field with no signal cannot lose it, and the customer walks
+    /// away while it travels in the background. How it went arrives later, in
+    /// `saleStates[orderNumber]`: saved, queued (kept on the device, sends when
+    /// there is signal), or failed (the server refused it).
+    @discardableResult
+    func submitSale(
         items: [OrderItem],
         subtotal: Double,
         tax: Double,
@@ -813,7 +910,7 @@ class SupabaseService: ObservableObject {
         pickupDate: String,
         pickupTime: String,
         paymentMethod: String
-    ) async -> (orderNumber: String, queued: Bool) {
+    ) -> String {
         let sale = QueuedSale(
             order_number: Self.generateOrderNumber(),
             customer_name: "Walk-in",
@@ -833,77 +930,134 @@ class SupabaseService: ObservableObject {
             rungAt: Date()
         )
 
+        pendingSales.append(sale)
+        writeQueue()
+        untried.insert(sale.id)
+        rememberRecent(sale.id)
+
         // Deliberately offline: bank it without touching the network at all.
         if offlineMode {
-            pendingSales.append(sale)
-            writeQueue()
-            return (sale.order_number, true)
+            saleStates[sale.id] = .queued
+            return sale.order_number
         }
 
+        saleStates[sale.id] = .saving
+
+        // A weak tower can hold a request for a minute. The sale is already safe
+        // on the device, so say so after a few seconds rather than "Saving…" for
+        // as long as it takes. If the request does finish, the state moves on.
+        Task {
+            try? await Task.sleep(nanoseconds: 6_000_000_000)
+            if saleStates[sale.id] == .saving { saleStates[sale.id] = .queued }
+        }
+        Task {
+            if await deliver(sale) == .saved { await fetchOrders() }
+        }
+        return sale.order_number
+    }
+
+    private func rememberRecent(_ id: String) {
+        recentSaleIDs.append(id)
+        guard recentSaleIDs.count > 25 else { return }
+        let dropped = recentSaleIDs.removeFirst()
+        if !pendingSales.contains(where: { $0.id == dropped }) { saleStates[dropped] = nil }
+    }
+
+    private enum Delivery { case saved, offline, needsSignIn, rejected, busy }
+
+    /// Sends one sale and settles it. Never throws: every outcome is a state the
+    /// register can show.
+    private func deliver(_ sale: QueuedSale) async -> Delivery {
+        guard !sending.contains(sale.id) else { return .busy }
+        sending.insert(sale.id)
+        defer { sending.remove(sale.id) }
+
+        // The first send of a sale rung this session has nothing to check for.
+        // Any later one — a retry, or a sale loaded from disk after a relaunch —
+        // may already have landed with the reply lost on the way back, so ask
+        // before sending again. Otherwise a flaky tower would double-count takings.
+        let neverSent = untried.remove(sale.id) != nil
         do {
-            try await insertBeforeTheQueueForms(sale)
-            await fetchOrders()
-            return (sale.order_number, false)
-        } catch {
-            pendingSales.append(sale)
-            writeQueue()
-            return (sale.order_number, true)
-        }
-    }
-
-    private struct SaleTimedOut: Error {}
-
-    /// A sale gets a few seconds and no more. URLSession's own timeout is a
-    /// minute, which is a minute of the queue not moving while the customer
-    /// stands there — better to bank it and sync later.
-    private func insertBeforeTheQueueForms(_ sale: QueuedSale, seconds: Double = 6) async throws {
-        try await withThrowingTaskGroup(of: Void.self) { group in
-            group.addTask { try await self.insert(sale) }
-            group.addTask {
-                try await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
-                throw SaleTimedOut()
+            if !neverSent, try await transport.exists(orderNumber: sale.order_number) {
+                settleSaved(sale)
+                return .saved
             }
-            defer { group.cancelAll() }
-            try await group.next()
+            try await transport.insert(sale)
+            settleSaved(sale)
+            return .saved
+        } catch {
+            switch Self.classify(error) {
+            case .duplicate:
+                settleSaved(sale)
+                return .saved
+            case .offline:
+                saleStates[sale.id] = .queued
+                return .offline
+            case .needsSignIn:
+                sessionNeedsSignIn = true
+                saleStates[sale.id] = .queued
+                return .needsSignIn
+            case .rejected(let reason):
+                moveToFailed(sale, reason: reason)
+                return .rejected
+            }
         }
     }
 
-    private func insert(_ sale: QueuedSale) async throws {
-        // rungAt is ours, not a column — send only what orders has.
-        struct Row: Encodable {
-            let order_number: String
-            let customer_name: String
-            let customer_email: String
-            let customer_phone: String
-            let items: [OrderItem]
-            let subtotal: Double
-            let tax: Double
-            let total: Double
-            let pickup_date: String
-            let pickup_time: String
-            let special_requests: String?
-            let status: String
-            let payment_method: String
-            let payment_status: String
-            let source: String
+    private func settleSaved(_ sale: QueuedSale) {
+        pendingSales.removeAll { $0.id == sale.id }
+        writeQueue()
+        saleStates[sale.id] = .saved
+        sessionNeedsSignIn = false
+    }
+
+    /// A sale the server refused is the only record of money taken that is not in
+    /// the database. It goes to its own file *before* it leaves the queue, so there
+    /// is no moment in which a crash could lose it, and it stays on screen until
+    /// the vendor says it has been written down.
+    private func moveToFailed(_ sale: QueuedSale, reason: String) {
+        failedSales.append(FailedSale(sale: sale, reason: reason, failedAt: Date()))
+        writeFailed()
+        pendingSales.removeAll { $0.id == sale.id }
+        writeQueue()
+        saleStates[sale.id] = .failed(reason)
+    }
+
+    func dismissFailedSale(_ orderNumber: String) {
+        failedSales.removeAll { $0.id == orderNumber }
+        writeFailed()
+    }
+
+    /// Opens the sign-in screen again. Offered when the server has refused our
+    /// login and sales are waiting — they stay on the device meanwhile.
+    func requestSignIn() {
+        isSignedIn = false
+    }
+
+    /// Reduces whatever the SDK threw to the few facts the rules need.
+    private static func classify(_ error: Error) -> SaleSendFailure {
+        var urlCode: Int?
+        var status: Int?
+        var pgCode: String?
+        var message = error.localizedDescription
+
+        if let pg = error as? PostgrestError {
+            pgCode = pg.code
+            message = [pg.message, pg.detail, pg.hint].compactMap { $0 }.joined(separator: " ")
+        } else if let http = error as? HTTPError {
+            status = http.response.statusCode
+        } else if error is CancellationError {
+            urlCode = NSURLErrorCancelled
+        } else {
+            let ns = error as NSError
+            urlCode = ns.domain == NSURLErrorDomain ? ns.code : NSURLErrorUnknown
         }
-        try await client.from("orders").insert(Row(
-            order_number: sale.order_number,
-            customer_name: sale.customer_name,
-            customer_email: sale.customer_email,
-            customer_phone: sale.customer_phone,
-            items: sale.items,
-            subtotal: sale.subtotal,
-            tax: sale.tax,
-            total: sale.total,
-            pickup_date: sale.pickup_date,
-            pickup_time: sale.pickup_time,
-            special_requests: sale.special_requests,
-            status: sale.status,
-            payment_method: sale.payment_method,
-            payment_status: sale.payment_status,
-            source: sale.source ?? "pos"
-        )).execute()
+        return SaleErrorClassifier.classify(
+            urlErrorCode: urlCode,
+            httpStatus: status,
+            postgrestCode: pgCode,
+            message: String(message.prefix(240))
+        )
     }
 
     /// Back online and synced in one step, so there is no way to switch off and
@@ -914,20 +1068,23 @@ class SupabaseService: ObservableObject {
         return await flushPendingSales()
     }
 
-    /// Retries the queue oldest first. Stops at the first failure so a dead
-    /// network does not burn through every sale re-failing.
+    /// Retries the queue, oldest first. A dead network or a refused login stops
+    /// the run — nothing behind it would get through either — but a sale the
+    /// server rejects is moved aside and the rest carry on, so one bad sale can
+    /// never wedge every sale behind it.
     @discardableResult
     func flushPendingSales() async -> Int {
-        guard !pendingSales.isEmpty, !offlineMode else { return 0 }
+        guard !pendingSales.isEmpty, !offlineMode, !flushing else { return 0 }
+        flushing = true
+        defer { flushing = false }
+
         var synced = 0
-        while let next = pendingSales.first {
-            do {
-                try await insert(next)
-                pendingSales.removeFirst()
-                writeQueue()
-                synced += 1
-            } catch {
-                break
+        run: for sale in pendingSales {
+            guard pendingSales.contains(where: { $0.id == sale.id }) else { continue }
+            switch await deliver(sale) {
+            case .saved: synced += 1
+            case .offline, .needsSignIn: break run
+            case .rejected, .busy: continue
             }
         }
         if synced > 0 { await fetchOrders() }
@@ -1045,5 +1202,88 @@ class SupabaseService: ObservableObject {
         refreshTimer = nil
         realtimeTask?.cancel()
         realtimeTask = nil
+    }
+}
+
+// MARK: - Sale delivery types
+
+/// What the register shows for a sale after it has been rung.
+enum SaleState: Equatable {
+    /// On its way. The sale is already safe on the device.
+    case saving
+    /// In the database.
+    case saved
+    /// Kept on the device; it goes when there is signal (or a sign-in).
+    case queued
+    /// The server refused it. The vendor must write it down.
+    case failed(String)
+}
+
+/// A sale the server refused, kept until the vendor dismisses it.
+struct FailedSale: Codable, Identifiable {
+    let sale: SupabaseService.QueuedSale
+    let reason: String
+    let failedAt: Date
+    var id: String { sale.order_number }
+}
+
+/// The two network calls a sale needs, behind a seam so a test can stand in for
+/// the server without writing anything to the real database.
+protocol SaleTransport {
+    func insert(_ sale: SupabaseService.QueuedSale) async throws
+    /// Whether a sale with this order number is already in the database.
+    func exists(orderNumber: String) async throws -> Bool
+}
+
+struct LiveSaleTransport: SaleTransport {
+    let client: SupabaseClient
+
+    func insert(_ sale: SupabaseService.QueuedSale) async throws {
+        // rungAt is ours, not a column — send only what orders has.
+        struct Row: Encodable {
+            let order_number: String
+            let customer_name: String
+            let customer_email: String
+            let customer_phone: String
+            let items: [OrderItem]
+            let subtotal: Double
+            let tax: Double
+            let total: Double
+            let pickup_date: String
+            let pickup_time: String
+            let special_requests: String?
+            let status: String
+            let payment_method: String
+            let payment_status: String
+            let source: String
+        }
+        try await client.from("orders").insert(Row(
+            order_number: sale.order_number,
+            customer_name: sale.customer_name,
+            customer_email: sale.customer_email,
+            customer_phone: sale.customer_phone,
+            items: sale.items,
+            subtotal: sale.subtotal,
+            tax: sale.tax,
+            total: sale.total,
+            pickup_date: sale.pickup_date,
+            pickup_time: sale.pickup_time,
+            special_requests: sale.special_requests,
+            status: sale.status,
+            payment_method: sale.payment_method,
+            payment_status: sale.payment_status,
+            source: sale.source ?? "pos"
+        )).execute()
+    }
+
+    func exists(orderNumber: String) async throws -> Bool {
+        struct IDRow: Decodable { let id: UUID }
+        let rows: [IDRow] = try await client.from("orders")
+            .select("id")
+            .eq("order_number", value: orderNumber)
+            .limit(1)
+            .execute()
+            .value
+        return !rows.isEmpty
     }
 }

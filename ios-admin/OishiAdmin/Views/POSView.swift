@@ -63,13 +63,28 @@ struct POSView: View {
     @State private var scanToast: String?
     @State private var method = "cash"
     @State private var tenderedText = ""
-    @State private var isSaving = false
-    @State private var done: (orderNumber: String, change: Double, method: String)? = nil
+    /// The sale just rung, kept until the next one replaces it. It drives the big
+    /// GIVE CHANGE card; whether it was saved is read live from the service.
+    @State private var lastSale: LastSale?
     @State private var errorMessage: String?
 
+    /// What the counter needs to see after a sale, to settle up with the customer.
+    struct LastSale: Equatable {
+        let orderNumber: String
+        let method: String
+        let totalCents: Int
+        let changeCents: Int
+    }
+
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
+    // Deep tones for text and fills: the system green and orange are too pale
+    // for white-on-colour or large figures read at arm's length in daylight.
+    private let deepGreen = Color(red: 0.10, green: 0.50, blue: 0.24)
+    private let deepOrange = Color(red: 0.80, green: 0.36, blue: 0.0)
+    private let deepRed = Color(red: 0.75, green: 0.10, blue: 0.10)
+    private let venmoBlue = Color(red: 0.0, green: 0.45, blue: 0.80)
+    private let zellePurple = Color(red: 0.42, green: 0.19, blue: 0.69)
     private let methods = [("cash", "💵 Cash"), ("venmo", "💙 Venmo"), ("zelle", "💜 Zelle")]
-    private let quickAmounts: [Double] = [10, 20, 50, 100]
 
     private var subtotal: Double {
         ((lines.reduce(0) { $0 + $1.price * Double($1.quantity) }) * 100).rounded() / 100
@@ -84,18 +99,14 @@ struct POSView: View {
         return ((tendered - total) * 100).rounded() / 100
     }
     private var canCharge: Bool {
-        !lines.isEmpty && !isSaving && (method != "cash" || (change ?? -1) >= 0)
+        !lines.isEmpty && (method != "cash" || (change ?? -1) >= 0)
     }
 
     var body: some View {
         NavigationStack {
-            Group {
-                if let done {
-                    doneView(done)
-                } else {
-                    registerView
-                }
-            }
+            // No "done" screen: a sale finishes on the tap that pays for it, and
+            // the order panel shows the change until the next customer's first item.
+            registerView
             .navigationTitle("Register")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -181,6 +192,16 @@ struct POSView: View {
                 // No room for a side panel on a phone — the ticket stays a bar.
                 VStack(spacing: 0) {
                     dishArea
+                    if let sale = lastSale {
+                        Group {
+                            if lines.isEmpty {
+                                lastSaleCard(sale, big: false)
+                            } else {
+                                lastSaleStrip(sale)
+                            }
+                        }
+                        .padding(.horizontal).padding(.vertical, 8)
+                    }
                     chargeBar
                 }
             } else {
@@ -191,6 +212,9 @@ struct POSView: View {
                 }
             }
         }
+        // A sale the server refused stays here, pushing the register down rather
+        // than covering it, until it has been written down.
+        .safeAreaInset(edge: .top, spacing: 0) { failedSaleBanner }
         .sheet(isPresented: $showCharge) { chargeSheet }
         .sheet(item: $pickerItem) { variantSheet($0) }
     }
@@ -208,7 +232,7 @@ struct POSView: View {
                             Label("FAVOURITES", systemImage: "star.fill")
                                 .font(.caption).fontWeight(.heavy)
                                 .foregroundColor(gold)
-                            tileGrid(shown.starred)
+                            tileGrid(shown.starred.flatMap(starredEntries))
                         }
                     }
                     if !shown.rest.isEmpty {
@@ -218,7 +242,7 @@ struct POSView: View {
                                     .font(.caption).fontWeight(.heavy)
                                     .foregroundColor(.secondary)
                             }
-                            tileGrid(shown.rest)
+                            tileGrid(shown.rest.map { DishEntry(item: $0, only: nil) })
                         }
                     }
                 }
@@ -230,9 +254,24 @@ struct POSView: View {
         }
     }
 
-    private func tileGrid(_ items: [MenuItem]) -> some View {
+    /// One tile on the grid: a whole dish, or a single size of a starred dish.
+    private struct DishEntry: Identifiable {
+        let item: MenuItem
+        let only: Variant?
+        var id: String { only.map { "\(item.id):\($0.key)" } ?? item.id.uuidString }
+    }
+
+    /// A starred dish with sizes becomes one tile per size, so ringing it is a
+    /// single tap. The size picker is for the dishes you ring less often.
+    private func starredEntries(_ item: MenuItem) -> [DishEntry] {
+        let options = variants(for: item)
+        guard options.count > 1 else { return [DishEntry(item: item, only: nil)] }
+        return options.map { DishEntry(item: item, only: $0) }
+    }
+
+    private func tileGrid(_ entries: [DishEntry]) -> some View {
         LazyVGrid(columns: gridColumns, spacing: isPhone ? 10 : 14) {
-            ForEach(items) { item in dishTile(item) }
+            ForEach(entries) { entry in dishTile(entry.item, only: entry.only) }
         }
     }
 
@@ -349,18 +388,33 @@ struct POSView: View {
                 .padding(.horizontal, 8).padding(.vertical, 4)
                 .background(Capsule().fill(Color.orange.opacity(0.14)))
         }
-        if !service.pendingSales.isEmpty {
+        if !service.waitingToSync.isEmpty {
             Button {
                 Task { await service.flushPendingSales() }
             } label: {
-                Label("\(service.pendingSales.count) to sync", systemImage: "arrow.triangle.2.circlepath")
+                Label("\(service.waitingToSync.count) to sync", systemImage: "arrow.triangle.2.circlepath")
                     .font(.caption2).fontWeight(.semibold)
                     .foregroundColor(.white)
                     .padding(.horizontal, 8).padding(.vertical, 4)
-                    .background(Capsule().fill(Color.orange))
+                    .background(Capsule().fill(deepOrange))
             }
             .buttonStyle(.plain)
-            .accessibilityLabel("\(service.pendingSales.count) sales waiting to sync. Tap to retry.")
+            .accessibilityLabel("\(service.waitingToSync.count) sales waiting to sync. Tap to retry.")
+        }
+        // The server refused our login, not the sale: the takings are safe on the
+        // device and go the moment this is signed in again.
+        if service.sessionNeedsSignIn && !service.pendingSales.isEmpty {
+            Button {
+                service.requestSignIn()
+            } label: {
+                Label("Sign in to sync", systemImage: "person.crop.circle.badge.exclamationmark")
+                    .font(.caption2).fontWeight(.semibold)
+                    .foregroundColor(.white)
+                    .padding(.horizontal, 8).padding(.vertical, 4)
+                    .background(Capsule().fill(deepRed))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Signed out. \(service.pendingSales.count) sales are waiting. Tap to sign in and send them.")
         }
     }
 
@@ -393,10 +447,13 @@ struct POSView: View {
     // MARK: - Dish tile
 
     @ViewBuilder
-    private func dishTile(_ item: MenuItem) -> some View {
-        let options = variants(for: item)
+    private func dishTile(_ item: MenuItem, only: Variant? = nil) -> some View {
+        // `only` is a starred dish's single size: its own tile, rung in one tap,
+        // with its own count. Without it this is the whole dish, and a dish with
+        // sizes opens the picker.
+        let options = only.map { [$0] } ?? variants(for: item)
         let multi = options.count > 1
-        let count = totalQty(of: item)
+        let count = only.map { qty(of: item, key: $0.key) } ?? totalQty(of: item)
         let low = options.map(\.price).min() ?? item.price
         let accent: Color = (!multi && options[0].isTray) ? .purple : gold
 
@@ -441,6 +498,14 @@ struct POSView: View {
                     .minimumScaleFactor(0.85)
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let chip = only?.chip, !chip.isEmpty {
+                    Text(chip)
+                        .font(.caption).fontWeight(.bold)
+                        .foregroundColor(accent)
+                        .lineLimit(1)
+                        .padding(.top, 2)
+                }
 
                 if multi {
                     Text("\(options.count) sizes")
@@ -513,12 +578,22 @@ struct POSView: View {
             Divider().padding(.vertical, 12)
 
             if lines.isEmpty {
-                Spacer()
-                Text("Tap items to start an order.")
-                    .font(.subheadline).foregroundColor(.secondary)
-                    .frame(maxWidth: .infinity)
-                Spacer()
+                Spacer(minLength: 0)
+                if let sale = lastSale {
+                    // The change stays up, big, until the next customer's first item.
+                    lastSaleCard(sale, big: true)
+                        .padding(.horizontal, 16)
+                } else {
+                    Text("Tap items to start an order.")
+                        .font(.subheadline).foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity)
+                }
+                Spacer(minLength: 0)
             } else {
+                if let sale = lastSale {
+                    lastSaleStrip(sale)
+                        .padding(.horizontal, 16).padding(.bottom, 10)
+                }
                 ScrollView {
                     VStack(spacing: 10) {
                         ForEach(lines) { line in ticketRow(line) }
@@ -529,39 +604,293 @@ struct POSView: View {
 
             customAmountControl
 
-            VStack(spacing: 8) {
-                Divider()
-                HStack {
-                    Text("Subtotal").font(.subheadline).foregroundColor(.secondary)
-                    Spacer()
-                    Text(String(format: "$%.2f", total))
-                        .font(.subheadline).monospacedDigit()
+            if !lines.isEmpty {
+                VStack(spacing: 8) {
+                    Divider()
+                    HStack {
+                        Text("Subtotal").font(.subheadline).foregroundColor(.secondary)
+                        Spacer()
+                        Text(String(format: "$%.2f", total))
+                            .font(.subheadline).monospacedDigit()
+                    }
+                    HStack {
+                        Text("Total").font(.headline)
+                        Spacer()
+                        Text(String(format: "$%.2f", total))
+                            .font(.headline).fontWeight(.bold).monospacedDigit()
+                            .contentTransition(.numericText())
+                    }
+                    payButtons
+                        .padding(.top, 4)
                 }
-                HStack {
-                    Text("Total").font(.headline)
-                    Spacer()
-                    Text(String(format: "$%.2f", total))
-                        .font(.headline).fontWeight(.bold).monospacedDigit()
-                        .contentTransition(.numericText())
-                }
-                Button { showCharge = true } label: {
-                    Text("Continue")
-                        .fontWeight(.semibold)
-                        .foregroundColor(Color(.systemBackground))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 14)
-                        .background(RoundedRectangle(cornerRadius: 12)
-                            .fill(lines.isEmpty ? Color(.tertiaryLabel) : Color.primary))
-                }
-                .buttonStyle(.plain)
-                .disabled(lines.isEmpty)
-                .padding(.top, 4)
+                .padding(.horizontal, 16).padding(.bottom, 16)
+                .animation(.spring(duration: 0.3), value: total)
             }
-            .padding(.horizontal, 16).padding(.bottom, 16)
-            .animation(.spring(duration: 0.3), value: total)
         }
         .background(Color(.systemBackground))
         .sensoryFeedback(.impact(weight: .light), trigger: itemCount)
+    }
+
+    // MARK: - One-tap payment
+
+    /// Everything that finishes a sale is one tap, right here. Each button takes
+    /// the money, clears the ticket and hands the sale to the background — no
+    /// payment screen, and nothing to wait for.
+    private var payButtons: some View {
+        let totalCents = SaleMath.cents(total)
+        let bills = SaleMath.quickBills(totalCents: totalCents)
+        return VStack(spacing: 8) {
+            Button {
+                completeSale("cash", tenderedCents: totalCents)
+            } label: {
+                payLabel("Exact cash \(SaleMath.money(totalCents))", fill: deepGreen, text: .white, font: .title3)
+            }
+            .buttonStyle(.plain)
+
+            if !bills.isEmpty {
+                LazyVGrid(
+                    columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)],
+                    spacing: 8
+                ) {
+                    ForEach(bills, id: \.self) { bill in
+                        Button {
+                            completeSale("cash", tenderedCents: bill * 100)
+                        } label: {
+                            payLabel("$\(bill)", fill: Color(.secondarySystemGroupedBackground),
+                                     text: .primary, font: .title3, outline: gold)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Cash, \(bill) dollars handed over")
+                    }
+                }
+            }
+
+            HStack(spacing: 8) {
+                Button {
+                    completeSale("venmo")
+                } label: {
+                    payLabel("Venmo paid", fill: venmoBlue, text: .white, font: .body)
+                }
+                .buttonStyle(.plain)
+                Button {
+                    completeSale("zelle")
+                } label: {
+                    payLabel("Zelle paid", fill: zellePurple, text: .white, font: .body)
+                }
+                .buttonStyle(.plain)
+            }
+
+            // The odd amount, and the QR to show a customer, live behind one more
+            // tap — they are the exception, not the sale.
+            Button {
+                showCharge = true
+            } label: {
+                Text("Other amount · show Venmo/Zelle QR")
+                    .font(.footnote).fontWeight(.semibold)
+                    .foregroundColor(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    private func payLabel(_ title: String, fill: Color, text: Color, font: Font, outline: Color? = nil) -> some View {
+        Text(title)
+            .font(font).fontWeight(.bold)
+            .foregroundColor(text)
+            .lineLimit(1).minimumScaleFactor(0.8)
+            .frame(maxWidth: .infinity, minHeight: 54)
+            .background(RoundedRectangle(cornerRadius: 12).fill(fill))
+            .overlay(RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(outline ?? .clear, lineWidth: outline == nil ? 0 : 2))
+            .contentShape(RoundedRectangle(cornerRadius: 12))
+    }
+
+    /// Takes the money and finishes the sale on the same tap. The ticket clears at
+    /// once and the sale is saved in the background — see `SupabaseService.submitSale`.
+    ///
+    /// - Parameter tenderedCents: what the customer handed over, for cash. Nil for
+    ///   Venmo and Zelle, which are paid to the exact amount.
+    private func completeSale(_ payMethod: String, tenderedCents: Int? = nil) {
+        // A second tap that lands before the panel redraws finds an empty ticket.
+        guard !lines.isEmpty else { return }
+
+        let totalCents = SaleMath.cents(total)
+        let changeCents = payMethod == "cash"
+            ? SaleMath.changeCents(tenderedCents: tenderedCents ?? totalCents, totalCents: totalCents)
+            : 0
+
+        let now = Date()
+        let dateFmt = DateFormatter()
+        dateFmt.locale = Locale(identifier: "en_US_POSIX")
+        dateFmt.dateFormat = "yyyy-MM-dd"
+        let timeFmt = DateFormatter()
+        timeFmt.locale = Locale(identifier: "en_US_POSIX")
+        timeFmt.dateFormat = "HH:mm"
+        let items = lines.map {
+            OrderItem(name: $0.name, quantity: $0.quantity, price: $0.price, specialInstructions: nil)
+        }
+
+        let orderNumber = service.submitSale(
+            items: items,
+            subtotal: subtotal,
+            tax: tax,
+            total: total,
+            pickupDate: dateFmt.string(from: now),
+            pickupTime: timeFmt.string(from: now),
+            paymentMethod: payMethod
+        )
+
+        lastSale = LastSale(
+            orderNumber: orderNumber,
+            method: payMethod,
+            totalCents: totalCents,
+            changeCents: changeCents
+        )
+        withAnimation(.spring(duration: 0.25)) { lines = [] }
+        tenderedText = ""
+        method = "cash"
+        confirmClear = false
+        showCharge = false
+    }
+
+    /// The Charge button on the odd-amount screen, for a typed cash amount or a
+    /// Venmo/Zelle sale paid off the QR.
+    private func chargeFromSheet() {
+        let tenderedCents = method == "cash" ? (tendered.map(SaleMath.cents) ?? SaleMath.cents(total)) : nil
+        completeSale(method, tenderedCents: tenderedCents)
+    }
+
+    // MARK: - After the sale
+
+    private func methodLabel(_ method: String) -> String {
+        switch method {
+        case "venmo": return "Venmo"
+        case "zelle": return "Zelle"
+        default: return "Cash"
+        }
+    }
+
+    private func state(of sale: LastSale) -> SaleState {
+        if let state = service.saleStates[sale.orderNumber] { return state }
+        // No longer tracked: still on the device means waiting, otherwise it landed.
+        return service.pendingSales.contains { $0.id == sale.orderNumber } ? .queued : .saved
+    }
+
+    /// GIVE CHANGE in type big enough to read across the counter, or a plain
+    /// "Paid" when there is nothing to hand back.
+    private func lastSaleCard(_ sale: LastSale, big: Bool) -> some View {
+        let giveChange = sale.changeCents > 0
+        let tint = giveChange ? deepOrange : deepGreen
+        return VStack(spacing: big ? 10 : 4) {
+            if giveChange {
+                Text("GIVE CHANGE")
+                    .font(big ? .title3 : .subheadline).fontWeight(.heavy).tracking(2)
+                    .foregroundColor(tint)
+                Text(SaleMath.money(sale.changeCents))
+                    .font(.system(size: big ? 84 : 54, weight: .black, design: .rounded))
+                    .monospacedDigit()
+                    .minimumScaleFactor(0.5).lineLimit(1)
+                    .foregroundColor(tint)
+            } else {
+                Label("Paid", systemImage: "checkmark.circle.fill")
+                    .font(.system(size: big ? 44 : 30, weight: .heavy, design: .rounded))
+                    .foregroundColor(tint)
+            }
+            Text("\(methodLabel(sale.method)) · \(SaleMath.money(sale.totalCents))")
+                .font(.subheadline).fontWeight(.semibold).foregroundColor(.secondary)
+            saleStatusLine(sale, compact: false)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, big ? 24 : 12).padding(.horizontal, 12)
+        .background(RoundedRectangle(cornerRadius: 20).fill(tint.opacity(0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 20).strokeBorder(tint.opacity(0.35), lineWidth: 2))
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Once the next customer's first item is on the ticket the big card gives way
+    /// to this: the change is still there to check, but out of the way.
+    private func lastSaleStrip(_ sale: LastSale) -> some View {
+        HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text("Last sale \(SaleMath.money(sale.totalCents))")
+                    .font(.caption.weight(.semibold))
+                if sale.changeCents > 0 {
+                    Text("change \(SaleMath.money(sale.changeCents))")
+                        .font(.caption.weight(.bold)).foregroundColor(deepOrange)
+                }
+            }
+            Spacer(minLength: 4)
+            saleStatusLine(sale, compact: true)
+        }
+        .padding(.horizontal, 10).padding(.vertical, 8)
+        .background(RoundedRectangle(cornerRadius: 10).fill(Color(.secondarySystemGroupedBackground)))
+    }
+
+    @ViewBuilder
+    private func saleStatusLine(_ sale: LastSale, compact: Bool) -> some View {
+        switch state(of: sale) {
+        case .saving:
+            HStack(spacing: 6) {
+                ProgressView().controlSize(.mini)
+                Text("Saving…")
+            }
+            .font(.caption).foregroundColor(.secondary)
+        case .saved:
+            Label(compact ? "#\(sale.orderNumber) ✓" : "Saved · #\(sale.orderNumber)",
+                  systemImage: "checkmark.circle.fill")
+                .font(.caption).foregroundColor(deepGreen)
+        case .queued:
+            Label(compact ? "Saved on device" : "No signal: saved on this device, sends when back online",
+                  systemImage: "wifi.slash")
+                .font(.caption).foregroundColor(deepOrange)
+                .multilineTextAlignment(.center)
+        case .failed:
+            Label(compact ? "NOT SAVED" : "Did not save. Write it down",
+                  systemImage: "exclamationmark.triangle.fill")
+                .font(.caption.weight(.bold)).foregroundColor(deepRed)
+        }
+    }
+
+    /// Stays until dismissed: a sale the server refused is money in the till with
+    /// no record, and a toast that fades is how it gets forgotten.
+    @ViewBuilder
+    private var failedSaleBanner: some View {
+        if let failed = service.failedSales.first {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "exclamationmark.triangle.fill").font(.title2)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("Sale did not save. Write it down").font(.headline)
+                    Text("\(SaleMath.money(SaleMath.cents(failed.sale.total))) · \(methodLabel(failed.sale.payment_method)) · \(failed.sale.pickup_time) · \(itemSummary(failed.sale))")
+                        .font(.subheadline)
+                    Text(failed.reason)
+                        .font(.caption).lineLimit(2).opacity(0.9)
+                    if service.failedSales.count > 1 {
+                        Text("+ \(service.failedSales.count - 1) more did not save")
+                            .font(.caption.weight(.bold))
+                    }
+                }
+                Spacer(minLength: 8)
+                Button {
+                    service.dismissFailedSale(failed.id)
+                } label: {
+                    Text("Written down")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(deepRed)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+            }
+            .foregroundColor(.white)
+            .padding(14)
+            .background(deepRed)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    private func itemSummary(_ sale: SupabaseService.QueuedSale) -> String {
+        sale.items.map { "\($0.quantity ?? 1)× \($0.name)" }.joined(separator: ", ")
     }
 
     private func ticketRow(_ line: Line) -> some View {
@@ -1006,9 +1335,9 @@ struct POSView: View {
                         ScrollView(.horizontal, showsIndicators: false) {
                             HStack(spacing: 8) {
                                 Button("Exact") { tenderedText = String(format: "%.2f", total) }
-                                ForEach(quickAmounts, id: \.self) { amt in
-                                    Button(String(format: "$%.0f", amt)) {
-                                        tenderedText = String(format: "%.2f", amt)
+                                ForEach(SaleMath.quickBills(totalCents: SaleMath.cents(total)), id: \.self) { bill in
+                                    Button("$\(bill)") {
+                                        tenderedText = String(format: "%.2f", Double(bill))
                                     }
                                 }
                             }
@@ -1029,12 +1358,11 @@ struct POSView: View {
 
                 Section {
                     Button {
-                        charge()
+                        chargeFromSheet()
                     } label: {
                         HStack {
                             Spacer()
-                            if isSaving { ProgressView().tint(.white) }
-                            else { Text(String(format: "Charge $%.2f · %@", total, method)).fontWeight(.bold) }
+                            Text(String(format: "Charge $%.2f · %@", total, method)).fontWeight(.bold)
                             Spacer()
                         }
                         .padding(.vertical, 6)
@@ -1053,43 +1381,6 @@ struct POSView: View {
             }
         }
         .presentationDetents([.large])
-    }
-
-    // MARK: - Done
-
-    private func doneView(_ done: (orderNumber: String, change: Double, method: String)) -> some View {
-        VStack(spacing: 16) {
-            Spacer()
-            Text("✅").font(.system(size: 72))
-            Text("Paid via \(done.method)")
-                .font(.title).fontWeight(.bold)
-            Text("Sale #\(done.orderNumber)").foregroundColor(.secondary)
-            if done.method == "cash" && done.change > 0 {
-                VStack(spacing: 4) {
-                    Text("CHANGE DUE")
-                        .font(.caption).fontWeight(.bold).foregroundColor(.orange)
-                    Text(String(format: "$%.2f", done.change))
-                        .font(.system(size: 54, weight: .black))
-                        .foregroundColor(.orange).monospacedDigit()
-                }
-                .padding(24)
-                .background(RoundedRectangle(cornerRadius: 20).fill(Color.orange.opacity(0.1)))
-            }
-            Spacer()
-            Button {
-                lines = []; tenderedText = ""; method = "cash"; self.done = nil
-            } label: {
-                Label("New sale", systemImage: "arrow.counterclockwise")
-                    .fontWeight(.bold).foregroundColor(.white)
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 16)
-                    .background(gold)
-                    .cornerRadius(16)
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal)
-            .padding(.bottom, 12)
-        }
     }
 
     private func qrImage(for method: String) -> UIImage? {
@@ -1230,39 +1521,6 @@ struct POSView: View {
         Task {
             try? await Task.sleep(nanoseconds: 1_400_000_000)
             withAnimation { scanToast = nil }
-        }
-    }
-
-    private func charge() {
-        isSaving = true
-        let now = Date()
-        let dateFmt = DateFormatter()
-        dateFmt.locale = Locale(identifier: "en_US_POSIX")
-        dateFmt.dateFormat = "yyyy-MM-dd"
-        let timeFmt = DateFormatter()
-        timeFmt.locale = Locale(identifier: "en_US_POSIX")
-        timeFmt.dateFormat = "HH:mm"
-        let items = lines.map {
-            OrderItem(name: $0.name, quantity: $0.quantity, price: $0.price, specialInstructions: nil)
-        }
-        let changeDue = method == "cash" ? max(0, change ?? 0) : 0
-
-        Task {
-            // Never throws: a sale that cannot reach Supabase is kept on the
-            // device and synced later, because a customer who has paid must not
-            // be blocked by a field with no signal.
-            let result = await service.recordSale(
-                items: items,
-                subtotal: subtotal,
-                tax: tax,
-                total: total,
-                pickupDate: dateFmt.string(from: now),
-                pickupTime: timeFmt.string(from: now),
-                paymentMethod: method
-            )
-            isSaving = false
-            showCharge = false
-            done = (result.orderNumber, changeDue, method)
         }
     }
 }
