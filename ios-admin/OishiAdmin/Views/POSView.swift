@@ -8,6 +8,9 @@ struct POSView: View {
     /// bar next to the title — at the bottom it collided with the search field,
     /// which iOS now parks down there too.
     var onMenu: (() -> Void)?
+    /// Opens Settings. The rail has a gear for it, but a small unlabeled gear at the
+    /// bottom of a column is easy to miss, and the register is where the till lives.
+    var onSettings: (() -> Void)?
 
     @EnvironmentObject var service: SupabaseService
     @ObservedObject private var menu = MenuService.shared
@@ -67,6 +70,18 @@ struct POSView: View {
     /// GIVE CHANGE card; whether it was saved is read live from the service.
     @State private var lastSale: LastSale?
     @State private var errorMessage: String?
+    /// When the ticket in front of the customer got its first item. Test mode's
+    /// stopwatch runs from here to the payment tap.
+    @State private var ticketStartedAt: Date?
+    /// Seconds from first item to payment for each practice sale this session.
+    @State private var testTimes: [Double] = []
+    /// Whether the register offers tip buttons at all. Off hides them and adds
+    /// nothing to any sale. Switched in Settings, and one tap away on the register.
+    @AppStorage("posAskTips") private var askTips = true
+    /// The tip chosen for the ticket in front of the customer, in cents.
+    @State private var tipCents = 0
+    @State private var showOtherTip = false
+    @State private var otherTipText = ""
 
     /// What the counter needs to see after a sale, to settle up with the customer.
     struct LastSale: Equatable {
@@ -74,6 +89,11 @@ struct POSView: View {
         let method: String
         let totalCents: Int
         let changeCents: Int
+        /// Practice sales only: how long the customer took to check out.
+        var isTest = false
+        var seconds: Double? = nil
+        /// How much of `totalCents` was a tip, for the line under the change.
+        var tipCents = 0
     }
 
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
@@ -90,7 +110,15 @@ struct POSView: View {
         ((lines.reduce(0) { $0 + $1.price * Double($1.quantity) }) * 100).rounded() / 100
     }
     private var tax: Double { ((subtotal * SupabaseService.taxRate) * 100).rounded() / 100 }
-    private var total: Double { ((subtotal + tax) * 100).rounded() / 100 }
+    /// The sale before any tip: what the dishes come to, plus tax.
+    private var saleBeforeTip: Double { ((subtotal + tax) * 100).rounded() / 100 }
+    /// The tip chosen for this ticket. Zero whenever tip asking is switched off, so
+    /// turning it off mid-ticket cannot leave a tip behind in the total.
+    private var tip: Double { askTips ? Double(tipCents) / 100 : 0 }
+    /// What the customer pays. Everything that takes or counts money reads this, so
+    /// a tip reaches the exact-cash button, the bills, the change, the QR amount and
+    /// the saved sale without each of them having to know about tips.
+    private var total: Double { ((saleBeforeTip + tip) * 100).rounded() / 100 }
     private var itemCount: Int { lines.reduce(0) { $0 + $1.quantity } }
 
     private var tendered: Double? { Double(tenderedText) }
@@ -174,6 +202,16 @@ struct POSView: View {
             } message: {
                 Text(errorMessage ?? "Unknown error")
             }
+            .alert("Tip amount", isPresented: $showOtherTip) {
+                TextField("0.00", text: $otherTipText).keyboardType(.decimalPad)
+                Button("Add tip") {
+                    // Capped so a stray extra zero cannot become a $500 tip.
+                    tipCents = min(max(0, SaleMath.cents(Double(otherTipText) ?? 0)), 50_000)
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("Added to this sale's total.")
+            }
             .task {
                 menu.loadCachedItems()
                 service.loadPendingSales()
@@ -213,10 +251,27 @@ struct POSView: View {
             }
         }
         // A sale the server refused stays here, pushing the register down rather
-        // than covering it, until it has been written down.
-        .safeAreaInset(edge: .top, spacing: 0) { failedSaleBanner }
+        // than covering it, until it has been written down. Test mode's banner
+        // rides above it for the same reason: it must not be possible to miss.
+        .safeAreaInset(edge: .top, spacing: 0) {
+            VStack(spacing: 0) {
+                testModeBanner
+                failedSaleBanner
+            }
+        }
         .sheet(isPresented: $showCharge) { chargeSheet }
         .sheet(item: $pickerItem) { variantSheet($0) }
+        .onChange(of: lines.isEmpty) { _, isEmpty in
+            // A customer's clock starts at their first item and is dropped when
+            // the ticket empties, whether by payment or by clearing it.
+            ticketStartedAt = isEmpty ? nil : Date()
+            // A tip belongs to one customer's ticket. It must not carry to the next.
+            if isEmpty { tipCents = 0 }
+        }
+        .onChange(of: service.testMode) { _, on in
+            // Each test session starts with a clean set of times.
+            if on { testTimes = [] }
+        }
     }
 
     // MARK: - Dish area
@@ -340,9 +395,34 @@ struct POSView: View {
                 .accessibilityLabel(isFavoriteCategory(name) ? "Unstar \(name)" : "Star \(name)")
             }
 
+            // The scanner was an unlabeled icon in the corner, and a label that says
+            // "scan it at the register" sends people looking for a button that says so.
+            Button { isScanning = true } label: {
+                Label("Scan label", systemImage: "barcode.viewfinder")
+                    .font(.subheadline.weight(.bold))
+                    .foregroundColor(.black)
+                    .padding(.horizontal, 14).padding(.vertical, 8)
+                    .background(Capsule().fill(gold))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Scan label")
+
             Spacer()
 
             offlineBadges
+
+            if let onSettings {
+                // Words as well as the gear, for the same reason Scan label has them.
+                Button(action: onSettings) {
+                    Label("Settings", systemImage: "gearshape.fill")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundColor(.primary)
+                        .padding(.horizontal, 14).padding(.vertical, 8)
+                        .background(Capsule().fill(Color(.secondarySystemGroupedBackground)))
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Settings")
+            }
         }
         .padding(.horizontal)
         .padding(.vertical, 10)
@@ -610,8 +690,16 @@ struct POSView: View {
                     HStack {
                         Text("Subtotal").font(.subheadline).foregroundColor(.secondary)
                         Spacer()
-                        Text(String(format: "$%.2f", total))
+                        Text(String(format: "$%.2f", saleBeforeTip))
                             .font(.subheadline).monospacedDigit()
+                    }
+                    if tip > 0 {
+                        HStack {
+                            Text("Tip").font(.subheadline).foregroundColor(.secondary)
+                            Spacer()
+                            Text(String(format: "$%.2f", tip))
+                                .font(.subheadline).monospacedDigit()
+                        }
                     }
                     HStack {
                         Text("Total").font(.headline)
@@ -620,6 +708,7 @@ struct POSView: View {
                             .font(.headline).fontWeight(.bold).monospacedDigit()
                             .contentTransition(.numericText())
                     }
+                    if askTips { tipRow }
                     payButtons
                         .padding(.top, 4)
                 }
@@ -731,6 +820,10 @@ struct POSView: View {
             OrderItem(name: $0.name, quantity: $0.quantity, price: $0.price, specialInstructions: nil)
         }
 
+        // Read before the ticket clears: the clock is dropped the moment it empties.
+        let testing = service.testMode
+        let seconds = testing ? ticketStartedAt.map { now.timeIntervalSince($0) } : nil
+
         let orderNumber = service.submitSale(
             items: items,
             subtotal: subtotal,
@@ -738,16 +831,22 @@ struct POSView: View {
             total: total,
             pickupDate: dateFmt.string(from: now),
             pickupTime: timeFmt.string(from: now),
-            paymentMethod: payMethod
+            paymentMethod: payMethod,
+            tip: tip
         )
 
         lastSale = LastSale(
             orderNumber: orderNumber,
             method: payMethod,
             totalCents: totalCents,
-            changeCents: changeCents
+            changeCents: changeCents,
+            isTest: testing,
+            seconds: seconds,
+            tipCents: SaleMath.cents(tip)
         )
+        if let seconds { testTimes.append(seconds) }
         withAnimation(.spring(duration: 0.25)) { lines = [] }
+        tipCents = 0
         tenderedText = ""
         method = "cash"
         confirmClear = false
@@ -798,9 +897,15 @@ struct POSView: View {
                     .font(.system(size: big ? 44 : 30, weight: .heavy, design: .rounded))
                     .foregroundColor(tint)
             }
-            Text("\(methodLabel(sale.method)) · \(SaleMath.money(sale.totalCents))")
+            Text("\(methodLabel(sale.method)) · \(SaleMath.money(sale.totalCents))\(sale.tipCents > 0 ? " · includes \(SaleMath.money(sale.tipCents)) tip" : "")")
                 .font(.subheadline).fontWeight(.semibold).foregroundColor(.secondary)
             saleStatusLine(sale, compact: false)
+            if sale.isTest {
+                Label(sale.seconds.map { "TEST SALE · \(secondsText($0)) from first item to paid" } ?? "TEST SALE",
+                      systemImage: "stopwatch.fill")
+                    .font(.subheadline.weight(.heavy)).foregroundColor(deepOrange)
+                    .multilineTextAlignment(.center)
+            }
         }
         .frame(maxWidth: .infinity)
         .padding(.vertical, big ? 24 : 12).padding(.horizontal, 12)
@@ -893,6 +998,111 @@ struct POSView: View {
             Label(compact ? "NOT SAVED" : "Did not save. Write it down",
                   systemImage: "exclamationmark.triangle.fill")
                 .font(.caption.weight(.bold)).foregroundColor(deepRed)
+        }
+    }
+
+    // MARK: - Tips
+
+    private static let tipPresets = [100, 200, 500]
+
+    /// "Add a tip?" with a few buttons, between the total and the pay buttons.
+    /// Ignoring them costs no taps: with none chosen the sale rings up exactly as
+    /// it did before they existed. Tapping the chosen amount again takes it off.
+    private var tipRow: some View {
+        let custom = tipCents != 0 && !Self.tipPresets.contains(tipCents)
+        return VStack(spacing: 6) {
+            HStack {
+                Text("Add a tip?")
+                    .font(.caption).fontWeight(.semibold).foregroundColor(.secondary)
+                Spacer()
+                Button {
+                    askTips = false
+                    tipCents = 0
+                } label: {
+                    Text("Hide tips").font(.caption).foregroundColor(.secondary)
+                        .padding(.vertical, 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Turn off tip buttons")
+            }
+            HStack(spacing: 8) {
+                ForEach(Self.tipPresets, id: \.self) { cents in
+                    tipChip(SaleMath.money(cents).replacingOccurrences(of: ".00", with: ""),
+                            selected: tipCents == cents) {
+                        tipCents = tipCents == cents ? 0 : cents
+                    }
+                }
+                tipChip(custom ? SaleMath.money(tipCents) : "Other", selected: custom) {
+                    otherTipText = ""
+                    showOtherTip = true
+                }
+            }
+        }
+    }
+
+    private func tipChip(_ title: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline).monospacedDigit()
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .foregroundColor(selected ? .black : .primary)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(RoundedRectangle(cornerRadius: 10)
+                    .fill(selected ? gold : Color(.secondarySystemGroupedBackground)))
+                .overlay(RoundedRectangle(cornerRadius: 10)
+                    .stroke(gold, lineWidth: selected ? 0 : 1.5))
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(selected ? "\(title) tip, chosen" : "\(title) tip")
+    }
+
+    // MARK: - Test mode
+
+    private func secondsText(_ seconds: Double) -> String { String(format: "%.1fs", seconds) }
+
+    /// Last, typical (the middle value, so one slow customer does not skew it)
+    /// and best of the practice sales so far.
+    private var testTimingSummary: String {
+        guard let last = testTimes.last else {
+            return "Ring a sale to time it: first item to payment."
+        }
+        let sorted = testTimes.sorted()
+        let mid = sorted.count / 2
+        let typical = sorted.count % 2 == 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+        let n = testTimes.count
+        return "Last \(secondsText(last)) · Typical \(secondsText(typical)) · Best \(secondsText(sorted[0])) · \(n) sale\(n == 1 ? "" : "s")"
+    }
+
+    /// Loud on purpose. A till left in test mode drops real takings out of the
+    /// day's totals, so the banner cannot be small, and one tap turns it off.
+    @ViewBuilder
+    private var testModeBanner: some View {
+        if service.testMode {
+            HStack(spacing: 12) {
+                Image(systemName: "stopwatch.fill").font(.title2)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("TEST MODE · these sales are not counted")
+                        .font(.subheadline.weight(.heavy))
+                    Text(testTimingSummary)
+                        .font(.caption.weight(.semibold)).monospacedDigit()
+                        .lineLimit(2).minimumScaleFactor(0.8)
+                }
+                Spacer(minLength: 8)
+                Button {
+                    service.testMode = false
+                } label: {
+                    Text("Exit test mode")
+                        .font(.subheadline.weight(.bold))
+                        .foregroundColor(deepOrange)
+                        .padding(.horizontal, 14).padding(.vertical, 10)
+                        .background(Capsule().fill(Color.white))
+                }
+                .buttonStyle(.plain)
+            }
+            .foregroundColor(.white)
+            .padding(.horizontal, 16).padding(.vertical, 10)
+            .background(deepOrange)
+            .accessibilityElement(children: .contain)
         }
     }
 
@@ -1448,8 +1658,11 @@ struct POSView: View {
         // Sales still on the device are money in the box. Leaving them out of
         // the headline would have the cash drawer disagree with the report.
         let startOfDay = Calendar.current.startOfDay(for: Date())
-        let pending = service.pendingSales.filter { $0.rungAt >= startOfDay }
+        let pending = service.pendingSales.filter { $0.rungAt >= startOfDay && $0.is_test != true }
         let pendingTotal = ((pending.reduce(0) { $0 + $1.total }) * 100).rounded() / 100
+        // Tips are inside the totals, because they are in the cash box. Shown apart
+        // so they can be told from sales.
+        let tipsTotal = (((paid.reduce(0) { $0 + ($1.tip ?? 0) }) + (pending.reduce(0) { $0 + ($1.tip ?? 0) })) * 100).rounded() / 100
 
         return NavigationStack {
             List {
@@ -1462,6 +1675,10 @@ struct POSView: View {
                             .foregroundColor(gold).monospacedDigit()
                         Text("\(paid.count + pending.count) paid order\(paid.count + pending.count == 1 ? "" : "s")")
                             .font(.caption).foregroundColor(.secondary)
+                        if tipsTotal > 0 {
+                            Text("includes \(String(format: "$%.2f", tipsTotal)) in tips")
+                                .font(.caption).foregroundColor(.secondary)
+                        }
                     }
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 8)

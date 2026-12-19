@@ -34,6 +34,12 @@ class SupabaseService: ObservableObject {
     @Published var offlineMode = UserDefaults.standard.bool(forKey: "posOfflineMode") {
         didSet { UserDefaults.standard.set(offlineMode, forKey: "posOfflineMode") }
     }
+    /// Practice sales. While on, every sale rung is saved with is_test = true, so
+    /// it stays out of Walk-ins, payments and the day's takings, and "Remove test
+    /// data" clears it. Deliberately not remembered: a relaunch is always a real
+    /// register, because a till left in test mode drops real takings out of the
+    /// totals. Only reachable in Debug and TestFlight builds (see devButtons).
+    @Published var testMode = false
     /// True when the tasks table is missing — an empty list and an absent table
     /// look identical otherwise, and only one of them is fixed by running SQL.
     @Published var todosUnavailable = false
@@ -845,6 +851,14 @@ class SupabaseService: ObservableObject {
         /// sales, which is what the fallback assumes.
         let source: String?
         let rungAt: Date
+        /// Set on practice sales only. Nil on a real sale, so a real sale is sent
+        /// exactly as it always was, and one already in the on-disk queue, written
+        /// before this field existed, still decodes.
+        var is_test: Bool? = nil
+        /// What the customer added on top, already counted inside `total`. Nil
+        /// when there was none, so a sale without a tip is the same request it
+        /// always was, and a queue entry written before tips existed still decodes.
+        var tip: Double? = nil
     }
 
     private static var queueURL: URL {
@@ -909,7 +923,8 @@ class SupabaseService: ObservableObject {
         total: Double,
         pickupDate: String,
         pickupTime: String,
-        paymentMethod: String
+        paymentMethod: String,
+        tip: Double = 0
     ) -> String {
         let sale = QueuedSale(
             order_number: Self.generateOrderNumber(),
@@ -927,7 +942,9 @@ class SupabaseService: ObservableObject {
             payment_method: paymentMethod,
             payment_status: "paid",
             source: "pos",
-            rungAt: Date()
+            rungAt: Date(),
+            is_test: testMode ? true : nil,
+            tip: tip > 0 ? tip : nil
         )
 
         pendingSales.append(sale)
@@ -1256,8 +1273,16 @@ struct LiveSaleTransport: SaleTransport {
             let payment_method: String
             let payment_status: String
             let source: String
+            /// Left out of the JSON entirely when nil, so a real sale is the same
+            /// request it was before test mode existed.
+            let is_test: Bool?
+            /// Likewise left out when nil.
+            let tip: Double?
         }
-        try await client.from("orders").insert(Row(
+        // The tip rides in its own column. If the table has no such column yet, the
+        // sale is saved anyway with the tip written into the note: a missing column
+        // must never be the reason takings go unrecorded.
+        func row(withTipColumn: Bool) -> Row { Row(
             order_number: sale.order_number,
             customer_name: sale.customer_name,
             customer_email: sale.customer_email,
@@ -1268,12 +1293,34 @@ struct LiveSaleTransport: SaleTransport {
             total: sale.total,
             pickup_date: sale.pickup_date,
             pickup_time: sale.pickup_time,
-            special_requests: sale.special_requests,
+            special_requests: withTipColumn ? sale.special_requests : Self.noteWithTip(sale),
             status: sale.status,
             payment_method: sale.payment_method,
             payment_status: sale.payment_status,
-            source: sale.source ?? "pos"
-        )).execute()
+            source: sale.source ?? "pos",
+            is_test: sale.is_test,
+            tip: withTipColumn ? sale.tip : nil
+        ) }
+        do {
+            try await client.from("orders").insert(row(withTipColumn: true)).execute()
+        } catch {
+            guard sale.tip != nil, Self.isMissingTipColumn(error) else { throw error }
+            try await client.from("orders").insert(row(withTipColumn: false)).execute()
+        }
+    }
+
+    /// PostgREST's answer when the payload names a column the table does not have.
+    private static func isMissingTipColumn(_ error: Error) -> Bool {
+        guard let pg = error as? PostgrestError else { return false }
+        return pg.code == "PGRST204" && pg.message.contains("tip")
+    }
+
+    /// The tip, written into the note, for a table with nowhere else to put it.
+    private static func noteWithTip(_ sale: SupabaseService.QueuedSale) -> String? {
+        guard let tip = sale.tip else { return sale.special_requests }
+        let note = "Tip \(SaleMath.money(SaleMath.cents(tip)))"
+        guard let existing = sale.special_requests, !existing.isEmpty else { return note }
+        return "\(existing) · \(note)"
     }
 
     func exists(orderNumber: String) async throws -> Bool {

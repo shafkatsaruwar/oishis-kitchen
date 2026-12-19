@@ -8,6 +8,10 @@ struct MenuView: View {
     /// whether to insert or update — the web makes the same distinction.
     @State private var newItem: MenuItem?
     @State private var createError: String?
+    /// A dish swiped to delete, waiting on the "are you sure". Nothing is deleted
+    /// until that is answered.
+    @State private var pendingDelete: MenuItem?
+    @State private var deleteError: String?
     @State private var expanded: Set<String> = []
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
 
@@ -52,6 +56,15 @@ struct MenuView: View {
                                 if expanded.contains(cat.name) {
                                     ForEach(cat.items) { item in
                                         MenuItemRow(item: item) { editingItem = item }
+                                            // Not a full swipe: a delete should take two
+                                            // deliberate taps, then the question.
+                                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                                Button(role: .destructive) {
+                                                    pendingDelete = item
+                                                } label: {
+                                                    Label("Delete", systemImage: "trash")
+                                                }
+                                            }
                                     }
                                 }
                             } header: {
@@ -134,6 +147,11 @@ struct MenuView: View {
                 editingItem = nil
             } onCancel: {
                 editingItem = nil
+            } onDelete: {
+                // The sheet stays up, with a spinner, until the server has said yes. If it
+                // says no the sheet shows why and the dish is still there to try again.
+                try await menuService.deleteItem(item)
+                editingItem = nil
             }
         }
         .sheet(item: $newItem) { draft in
@@ -157,6 +175,28 @@ struct MenuView: View {
             Button("OK", role: .cancel) { createError = nil }
         } message: {
             Text(createError ?? "")
+        }
+        .alert("Delete this dish?", isPresented: Binding(
+            get: { pendingDelete != nil },
+            set: { if !$0 { pendingDelete = nil } }
+        ), presenting: pendingDelete) { item in
+            Button("Delete “\(item.name)”", role: .destructive) {
+                Task {
+                    do { try await menuService.deleteItem(item) }
+                    catch { deleteError = error.localizedDescription }
+                }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { item in
+            Text(MenuItemEditSheet.deleteWarning(for: item.name))
+        }
+        .alert("Couldn't delete the dish", isPresented: Binding(
+            get: { deleteError != nil },
+            set: { if !$0 { deleteError = nil } }
+        )) {
+            Button("OK", role: .cancel) { deleteError = nil }
+        } message: {
+            Text(deleteError ?? "")
         }
     }
 
@@ -252,17 +292,46 @@ struct MenuItemEditSheet: View {
     let isCreating: Bool
     let onSave: (MenuItem) -> Void
     let onCancel: () -> Void
+    /// Deletes the dish and throws if the server did not. Nil on the create sheet,
+    /// where there is nothing yet to delete.
+    let onDelete: (() async throws -> Void)?
+    /// The name as it was when the sheet opened, so the question says which dish
+    /// even after the name field has been typed over.
+    private let originalName: String
     @State private var isSaving = false
     @State private var newCategory = false
+    @State private var confirmingDelete = false
+    @State private var isDeleting = false
+    @State private var deleteError: String?
     @ObservedObject private var menuService = MenuService.shared
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
 
     init(item: MenuItem, isCreating: Bool = false,
-         onSave: @escaping (MenuItem) -> Void, onCancel: @escaping () -> Void) {
+         onSave: @escaping (MenuItem) -> Void, onCancel: @escaping () -> Void,
+         onDelete: (() async throws -> Void)? = nil) {
         _draft = State(initialValue: item)
         self.isCreating = isCreating
         self.onSave = onSave
         self.onCancel = onCancel
+        self.onDelete = onDelete
+        self.originalName = item.name
+    }
+
+    /// What the delete question says. One wording for the swipe and the button, so
+    /// the same dish is never described two ways.
+    static func deleteWarning(for name: String) -> String {
+        "“\(name)” comes off the menu, the website and the register for good, and this can't be undone. Past orders keep it. To hide it for a while instead, turn it off."
+    }
+
+    private func deleteNow() async {
+        guard let onDelete else { return }
+        isDeleting = true
+        do {
+            try await onDelete()
+        } catch {
+            deleteError = error.localizedDescription
+        }
+        isDeleting = false
     }
 
     private var existingCategories: [String] { menuService.categories.map(\.name) }
@@ -419,6 +488,47 @@ struct MenuItemEditSheet: View {
                         }
                     }
                 }
+
+                // Last, and red, and away from Save: turning a dish off is a switch
+                // above; this is the one that cannot be taken back.
+                if !isCreating, onDelete != nil {
+                    Section {
+                        Button(role: .destructive) {
+                            confirmingDelete = true
+                        } label: {
+                            HStack {
+                                Spacer()
+                                if isDeleting {
+                                    ProgressView()
+                                } else {
+                                    Label("Delete dish", systemImage: "trash")
+                                        .fontWeight(.semibold)
+                                        .foregroundColor(.red)
+                                }
+                                Spacer()
+                            }
+                        }
+                        .disabled(isDeleting || isSaving)
+                    } footer: {
+                        Text("Only want it hidden for now? Turn off “Show on website” above and save. Delete removes it for good.")
+                    }
+                }
+            }
+            .alert("Delete this dish?", isPresented: $confirmingDelete) {
+                Button("Delete “\(originalName)”", role: .destructive) {
+                    Task { await deleteNow() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(Self.deleteWarning(for: originalName))
+            }
+            .alert("Couldn't delete the dish", isPresented: Binding(
+                get: { deleteError != nil },
+                set: { if !$0 { deleteError = nil } }
+            )) {
+                Button("OK", role: .cancel) { deleteError = nil }
+            } message: {
+                Text(deleteError ?? "")
             }
             .navigationTitle(isCreating && draft.name.isEmpty ? "Add Item" : draft.name)
             .navigationBarTitleDisplayMode(.inline)

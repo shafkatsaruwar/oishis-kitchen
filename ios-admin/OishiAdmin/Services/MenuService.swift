@@ -182,6 +182,36 @@ class MenuService: ObservableObject {
         return created
     }
 
+    enum MenuError: LocalizedError {
+        case notDeleted
+
+        var errorDescription: String? {
+            switch self {
+            case .notDeleted:
+                return "The menu didn't remove that dish, so it is still there. Check you are online and signed in, then try again."
+            }
+        }
+    }
+
+    /// Remove a dish for good. `toggleAvailability` is the other one: it hides a dish
+    /// and keeps it. Mirrors the web's delete in src/pages/AdminMenu.jsx. Past orders
+    /// carry their own copy of what was sold, so they are not touched.
+    func deleteItem(_ item: MenuItem) async throws {
+        struct Removed: Decodable { let id: UUID }
+        // The row comes back so a refused delete is caught. A policy that says no
+        // answers with nothing deleted and no error, which looks like success.
+        let removed: [Removed] = try await client
+            .from("menu_items")
+            .delete()
+            .eq("id", value: item.id.uuidString)
+            .select("id")
+            .execute()
+            .value
+        guard !removed.isEmpty else { throw MenuError.notDeleted }
+        items.removeAll { $0.id == item.id }
+        writeCache(items)
+    }
+
     func toggleAvailability(item: MenuItem) async throws {
         let newValue = !item.isAvailable
         try await client

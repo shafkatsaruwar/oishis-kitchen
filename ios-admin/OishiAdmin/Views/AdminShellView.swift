@@ -14,6 +14,8 @@ struct AdminShellView: View {
     @State private var presented: Screen?
     @State private var showSections = false
     @State private var devBusy = false
+    /// Whether the register offers tip buttons. The register reads the same key.
+    @AppStorage("posAskTips") private var askTips = true
     @State private var devToast: String?
     @State private var showSettings = false
     /// Which screen the app opens on. Empty means the register, which stays the
@@ -129,7 +131,7 @@ struct AdminShellView: View {
                     // being swapped out — its @State holds the open ticket, and
                     // a trip to Orders must not throw away a half-rung sale.
                     ZStack {
-                        POSView()
+                        POSView(onSettings: { showSettings = true })
                         if let overlay = current.overlay {
                             destination(for: overlay)
                                 .environmentObject(service)
@@ -157,12 +159,31 @@ struct AdminShellView: View {
 
     // MARK: - Dev tools
 
-    /// Seed and remove, as two plain buttons. Not one button that toggles: a
-    /// control that deletes on the second tap is a control that deletes by
-    /// accident. Debug and TestFlight only — never an App Store build.
+    /// Test mode, then seed and remove as two plain buttons. Seed and remove are
+    /// not one button that toggles: a control that deletes on the second tap is a
+    /// control that deletes by accident. Test mode is the one toggle, because
+    /// switching it off must be as easy as switching it on. Debug and TestFlight
+    /// only — never an App Store build.
     @ViewBuilder
     private var devButtons: some View {
         VStack(spacing: 2) {
+            Button {
+                service.testMode.toggle()
+            } label: {
+                VStack(spacing: 0) {
+                    Image(systemName: "stopwatch.fill")
+                        .font(.system(size: 16, weight: .medium))
+                    Text("TEST")
+                        .font(.system(size: 8, weight: .heavy))
+                }
+                .foregroundColor(service.testMode ? .white : gold)
+                .frame(width: 46, height: 38)
+                .background(RoundedRectangle(cornerRadius: 8)
+                    .fill(service.testMode ? Color(red: 0.80, green: 0.36, blue: 0.0) : .clear))
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel(service.testMode ? "Exit test mode" : "Start test mode")
+
             Button {
                 runDev { try await service.seedTestData() }
             } label: {
@@ -299,6 +320,27 @@ struct AdminShellView: View {
     private var settingsSheet: some View {
         NavigationStack {
             List {
+                // The switches people reach for at the till come first; the long
+                // "Opens on" list is set once and then left alone.
+                SwiftUI.Section {
+                    Toggle("Ask customers for a tip", isOn: $askTips).tint(gold)
+                } header: {
+                    Text("Register")
+                } footer: {
+                    Text("Shows $1, $2, $5 and Other tip buttons above the payment buttons. Ignore them and the sale rings up as before, with no extra taps. Turn this off to hide them.")
+                }
+
+                // The same switch as the stopwatch on the rail, for when that is missed.
+                if SupabaseService.showsDevTools {
+                    SwiftUI.Section {
+                        Toggle("Test mode", isOn: $service.testMode).tint(gold)
+                    } header: {
+                        Text("Practice")
+                    } footer: {
+                        Text("Times each sale from the first item to paid. Practice sales are marked as tests and left out of your totals. Turns itself off when the app is closed.")
+                    }
+                }
+
                 SwiftUI.Section {
                     Button {
                         homeSectionRaw = ""
@@ -413,6 +455,15 @@ struct AdminShellView: View {
             .safeAreaInset(edge: .bottom) {
                 if SupabaseService.showsDevTools {
                     HStack(spacing: 10) {
+                        Button {
+                            service.testMode.toggle()
+                            showSections = false
+                        } label: {
+                            Label(service.testMode ? "Exit test mode" : "Test mode", systemImage: "stopwatch.fill")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundColor(service.testMode ? Color(red: 0.80, green: 0.36, blue: 0.0) : gold)
+                        }
+                        Spacer()
                         Button {
                             showSections = false
                             runDev { try await service.seedTestData() }

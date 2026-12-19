@@ -13,36 +13,84 @@ struct LabelPrintView: View {
         var name: String
         var note: String?
         var count: Int
-        var price: Double? = nil
+        /// What this dish's scan code rings up at, held as typed so "12." is not
+        /// reformatted under the cursor. Seeded from the menu when there is a price.
+        var priceText: String = ""
+
+        init(name: String, note: String?, count: Int, price: Double? = nil) {
+            self.name = name
+            self.note = note
+            self.count = count
+            self.priceText = price.map { String(format: "%.2f", $0) } ?? ""
+        }
+
+        /// "12.5", " 12 " and "12,50" are prices; "", "0" and "abc" are not. A scan
+        /// code must never ring up at $0, so all of those read as no price.
+        static func parse(_ text: String) -> Double? {
+            // The box already shows a "$", but a typed one is still a price.
+            let cleaned = text
+                .replacingOccurrences(of: "$", with: "")
+                .replacingOccurrences(of: ",", with: ".")
+                .trimmingCharacters(in: .whitespaces)
+            guard let value = Double(cleaned), value.isFinite, value > 0 else { return nil }
+            return value
+        }
+
+        /// Nil until there is a usable price.
+        var price: Double? { Self.parse(priceText) }
     }
 
     @State private var picks: [Pick] = []
     @State private var showPaperCheck = false
     @State private var showDishPicker = false
     @State private var customName = ""
+    @State private var customPrice = ""
+    private enum AddField { case name, price }
+    @FocusState private var addFocus: AddField?
+
+    private var canAddCustom: Bool {
+        !customName.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    /// Adds the dish typed in by hand, with its price if one was typed.
+    private func addCustomDish() {
+        let name = customName.trimmingCharacters(in: .whitespaces)
+        guard !name.isEmpty else { return }
+        let price = Pick.parse(customPrice)
+        picks.append(Pick(name: name, note: nil, count: 1, price: price))
+        // A price typed in is for the scan code, so the code goes on. Left off, the
+        // price would be ignored and the labels would print with nothing to scan.
+        if price != nil { includeScanCode = true }
+        customName = ""
+        customPrice = ""
+        addFocus = nil
+    }
     @State private var batchDate: Date? = nil
     @State private var batchTime: Date? = nil
     /// Mela mode: put a scan code on every label so the register can ring the
     /// box up by scanning the sticker.
     @State private var includeScanCode = false
-    @State private var scanPrice = ""
     /// Slots (0-based, left-to-right then down) already peeled off the sheet in the printer
     @State private var usedSlots: Set<Int> = []
 
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
+    /// The price, wherever it shows — the box it is typed in and the sticker it prints
+    /// on. One colour used for nothing else, so a red number is always the price.
+    private let crimson = Color(red: 0.863, green: 0.078, blue: 0.235)
     private let labelsPerPage = 10 // 2 cols × 5 rows, Avery 5163 / 8163 compatible
 
     /// 4" × 2" at 72 DPI — one label.
     private let labelSize = CGSize(width: 288, height: 144)
 
     typealias LabelContent = (name: String, note: String?, date: String?, time: String?,
-                              qr: String?, orderNumber: String?)
+                              qr: String?, orderNumber: String?, price: String?)
 
     /// What a scan code on the label carries. Name and price travel with the
     /// box, so a label printed this morning sells at this morning's price even
     /// if the menu changes — the sticker is the price tag.
     static func scanPayload(name: String, price: Double) -> String {
-        "OK|\(name)|\(String(format: "%.2f", price))"
+        // The bar is the separator the register splits on, so it cannot be in a name.
+        "OK|\(name.replacingOccurrences(of: "|", with: "-"))|\(String(format: "%.2f", price))"
     }
 
     init(order: Order? = nil) {
@@ -138,19 +186,39 @@ struct LabelPrintView: View {
                                 .foregroundColor(gold)
                         }
 
-                        HStack {
+                        HStack(spacing: 10) {
+                            // Return on the keyboard walks name -> price -> added, so a dish
+                            // can be keyed in without reaching for the button.
                             TextField("Or type any name", text: $customName)
                                 .font(.subheadline)
-                            Button("Add") {
-                                let name = customName.trimmingCharacters(in: .whitespaces)
-                                guard !name.isEmpty else { return }
-                                picks.append(Pick(name: name, note: nil, count: 1))
-                                customName = ""
+                                .focused($addFocus, equals: .name)
+                                .submitLabel(.next)
+                                .onSubmit { addFocus = .price }
+                            // The price goes in with the name, so a dish typed by hand
+                            // scans at the right price the first time.
+                            HStack(spacing: 2) {
+                                Text("$").foregroundColor(.secondary)
+                                TextField("Price", text: $customPrice)
+                                    .keyboardType(.decimalPad)
+                                    .multilineTextAlignment(.trailing)
+                                    .fontWeight(.heavy)
+                                    .foregroundColor(crimson)
+                                    .frame(width: 64)
+                                    .focused($addFocus, equals: .price)
+                                    .submitLabel(.done)
+                                    .onSubmit { addCustomDish() }
                             }
-                            .font(.caption).fontWeight(.semibold)
-                            .foregroundColor(customName.trimmingCharacters(in: .whitespaces).isEmpty
-                                             ? Color(.tertiaryLabel) : gold)
-                            .disabled(customName.trimmingCharacters(in: .whitespaces).isEmpty)
+                            .font(.subheadline)
+                            // Borderless, so only the button itself takes the tap and not
+                            // the whole row, and a real finger-sized target: it used to be
+                            // a 26-point word sitting right beside the price box.
+                            Button("Add") { addCustomDish() }
+                                .buttonStyle(.borderless)
+                                .font(.subheadline.weight(.bold))
+                                .foregroundColor(canAddCustom ? gold : Color(.tertiaryLabel))
+                                .frame(minWidth: 48, minHeight: 44)
+                                .contentShape(Rectangle())
+                                .disabled(!canAddCustom)
                         }
                     }
                 }
@@ -186,16 +254,13 @@ struct LabelPrintView: View {
                     Section("SELL AT A STALL") {
                         Toggle("Print a scan code", isOn: $includeScanCode).tint(gold)
                         if includeScanCode {
-                            HStack {
-                                Text("Price each")
-                                Spacer()
-                                TextField("0.00", text: $scanPrice)
-                                    .keyboardType(.decimalPad)
-                                    .multilineTextAlignment(.trailing)
-                                    .frame(width: 90)
-                            }
-                            Text("Stick a label on each box, then scan it at the register to ring it up.")
+                            Text("Each dish rings up at the price in its own box above, so a Half Tray and a Full Tray can differ. The price prints big and red on the label. Stick a label on each box, then tap Scan label on the Register.")
                                 .font(.caption).foregroundColor(.secondary)
+                            if !pricesComplete {
+                                Label("Every dish needs a price before it can print.",
+                                      systemImage: "exclamationmark.triangle.fill")
+                                    .font(.caption).fontWeight(.semibold).foregroundColor(.red)
+                            }
                         }
                     }
                 }
@@ -305,7 +370,7 @@ struct LabelPrintView: View {
         }
     }
 
-    private var canPrint: Bool { totalLabels > 0 && !sheetIsFull }
+    private var canPrint: Bool { totalLabels > 0 && !sheetIsFull && pricesComplete }
 
     private var printConfirmationMessage: String {
         let labelWord = totalLabels == 1 ? "label" : "labels"
@@ -397,6 +462,26 @@ struct LabelPrintView: View {
                 }
             }
 
+            // Each dish has its own price, so each row carries its own box. Red until
+            // it holds a real price, because an empty one would ring up at nothing.
+            if isStandalone && includeScanCode {
+                HStack(spacing: 6) {
+                    Text("Price").font(.subheadline).foregroundColor(.secondary)
+                    Spacer()
+                    Text("$").foregroundColor(.secondary)
+                    TextField("0.00", text: pick.priceText)
+                        .keyboardType(.decimalPad)
+                        .multilineTextAlignment(.trailing)
+                        .textFieldStyle(.roundedBorder)
+                        // Big, heavy and crimson, the way it prints on the label.
+                        .font(.title3.weight(.heavy))
+                        .foregroundColor(crimson)
+                        .frame(width: 110)
+                        .overlay(RoundedRectangle(cornerRadius: 6)
+                            .stroke(pick.wrappedValue.price == nil ? Color.red : Color.clear, lineWidth: 1.5))
+                }
+            }
+
             if isStandalone {
                 TextField("Note under the name (optional)", text: Binding(
                     get: { pick.wrappedValue.note ?? "" },
@@ -419,11 +504,12 @@ struct LabelPrintView: View {
         let first = picks.first
         Image(uiImage: renderLabelImage((
             name: first?.name ?? "Dish Name",
-            note: first?.note,
+            note: first.flatMap(labelNote(for:)),
             date: labelDate,
             time: labelTime,
             qr: scanPayload(for: first),
-            orderNumber: labelOrderNumber
+            orderNumber: labelOrderNumber,
+            price: first.flatMap(labelPrice(for:))
         )))
         .resizable()
         .aspectRatio(labelSize.width / labelSize.height, contentMode: .fit)
@@ -439,10 +525,41 @@ struct LabelPrintView: View {
 
     /// The scan code for a line, when the batch is being priced for a stall.
     private func scanPayload(for pick: Pick?) -> String? {
-        guard includeScanCode, let pick else { return nil }
-        let price = pick.price ?? Double(scanPrice) ?? 0
-        guard price > 0 else { return nil }
-        return Self.scanPayload(name: Self.cleanLabelName(pick.name), price: price)
+        guard includeScanCode, let pick, let price = pick.price else { return nil }
+        // The full name, size included. The label prints without the tray size, but
+        // the ticket the scan builds should say what was sold.
+        return Self.scanPayload(name: pick.name.trimmingCharacters(in: .whitespaces), price: price)
+    }
+
+    /// Under the name. On a stall label that is the tray size ahead of any note typed
+    /// in. The price is not part of it: it gets its own big line (`labelPrice`).
+    private func labelNote(for pick: Pick) -> String? {
+        guard includeScanCode, pick.price != nil else { return pick.note }
+        let parts: [String?] = [Self.traySize(pick.name), pick.note]
+        let line = parts.compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        return line.isEmpty ? nil : line
+    }
+
+    /// What the sticker shows as its price — the same number the scan code rings up.
+    /// Stall labels only; a label for the freezer has no price on it.
+    private func labelPrice(for pick: Pick) -> String? {
+        guard includeScanCode, let price = pick.price else { return nil }
+        return String(format: "$%.2f", price)
+    }
+
+    /// "Half Tray" or "Full Tray" when the dish name carries one. The printed name
+    /// drops it, and two trays at two prices must still be told apart on the sticker.
+    private static func traySize(_ name: String) -> String? {
+        guard let range = name.range(of: #"(Full|Half) Tray"#, options: [.regularExpression, .caseInsensitive]) else {
+            return nil
+        }
+        return String(name[range])
+    }
+
+    /// A scan code must never ring up at $0, so with codes on, every dish that is
+    /// going to print needs a price of its own.
+    private var pricesComplete: Bool {
+        !includeScanCode || picks.filter { $0.count > 0 }.allSatisfy { $0.price != nil }
     }
 
     private func renderLabelImage(_ label: LabelContent) -> UIImage {
@@ -494,7 +611,8 @@ struct LabelPrintView: View {
         for pick in picks {
             let payload = scanPayload(for: pick)
             for _ in 0..<pick.count {
-                labels.append((pick.name, pick.note, labelDate, labelTime, payload, labelOrderNumber))
+                labels.append((pick.name, labelNote(for: pick), labelDate, labelTime, payload,
+                               labelOrderNumber, labelPrice(for: pick)))
             }
         }
 
@@ -553,8 +671,10 @@ struct LabelPrintView: View {
     private func drawLabel(_ label: LabelContent, in r: CGRect, ctx: CGContext) {
         let label: LabelContent = (name: Self.cleanLabelName(label.name), note: label.note,
                                    date: label.date, time: label.time, qr: label.qr,
-                                   orderNumber: label.orderNumber)
+                                   orderNumber: label.orderNumber, price: label.price)
         let goldUI   = UIColor(red: 0.788, green: 0.659, blue: 0.298, alpha: 1)
+        // Same crimson as the price box in the list. Nothing else on the label uses it.
+        let crimsonUI = UIColor(red: 0.863, green: 0.078, blue: 0.235, alpha: 1)
         let hairline = UIColor(white: 0.87, alpha: 1)
         let subtle   = UIColor(white: 0.55, alpha: 1)
         let pad: CGFloat = 9
@@ -658,6 +778,25 @@ struct LabelPrintView: View {
                             attributes: noteAttrs, context: nil).height
         } ?? 0
 
+        // The price, when there is one: the biggest and boldest thing on the sticker,
+        // in a colour of its own, so nobody has to hunt for it. It is sized first and
+        // the name gives way to it, not the other way round.
+        let priceStr = label.price.map { $0 as NSString }
+        var priceAttrs: [NSAttributedString.Key: Any] = [:]
+        var priceSize = CGSize.zero
+        if let priceStr {
+            for size in stride(from: CGFloat(34), through: 16, by: -2) {
+                priceAttrs = [
+                    .font: UIFont.systemFont(ofSize: size, weight: .heavy),
+                    .foregroundColor: crimsonUI
+                ]
+                priceSize = priceStr.size(withAttributes: priceAttrs)
+                if priceSize.width <= textWidth { break }
+            }
+        }
+        let priceBlock: CGFloat = priceStr == nil ? 0 : priceSize.height + 2
+        let noteBlock: CGFloat  = noteHeight > 0 ? noteHeight + 3 : 0
+
         // Shrink the name until it fits the column in at most two lines
         let nameStr = label.name as NSString
         var nameAttrs: [NSAttributedString.Key: Any] = [:]
@@ -673,16 +812,21 @@ struct LabelPrintView: View {
                 options: [.usesLineFragmentOrigin],
                 attributes: nameAttrs, context: nil
             ).height
-            if nameHeight <= size * 2.4 && nameHeight + noteHeight + 3 <= contentH { break }
+            if nameHeight <= size * 2.4 && nameHeight + priceBlock + noteBlock <= contentH { break }
         }
 
-        let blockH = nameHeight + (noteHeight > 0 ? noteHeight + 3 : 0)
+        let blockH = nameHeight + priceBlock + noteBlock
         let nameY  = contentTop + (contentH - blockH) / 2
         nameStr.draw(in: CGRect(x: textLeft, y: nameY, width: textWidth, height: nameHeight),
                      withAttributes: nameAttrs)
 
+        var nextY = nameY + nameHeight
+        if let priceStr {
+            priceStr.draw(at: CGPoint(x: textLeft, y: nextY + 2), withAttributes: priceAttrs)
+            nextY += priceBlock
+        }
         if let noteStr {
-            noteStr.draw(in: CGRect(x: textLeft, y: nameY + nameHeight + 3,
+            noteStr.draw(in: CGRect(x: textLeft, y: nextY + 3,
                                     width: textWidth, height: noteHeight),
                          withAttributes: noteAttrs)
         }
@@ -702,6 +846,28 @@ private struct LabelDishPicker: View {
 
     private let spiceLabels = ["No Spice", "Mild", "Medium", "Spicy", "Extra Hot"]
 
+    private struct Entry: Identifiable {
+        let id: String
+        let name: String
+        let price: Double
+    }
+
+    /// One entry per size, named and priced the way the Register rings it, so a
+    /// label for a Half Tray carries the Half Tray price. A dish with no sizes is a
+    /// single entry at its own price.
+    private func entries(for item: MenuItem) -> [Entry] {
+        var out: [Entry] = []
+        for opt in item.options ?? [] {
+            out.append(Entry(id: "opt:\(opt.name)", name: "\(item.name) - \(opt.name)", price: opt.price))
+        }
+        for tray in item.trayOptions ?? [] {
+            out.append(Entry(id: "tray:\(tray.name):\(tray.label)",
+                             name: "\(tray.name) (\(tray.label))", price: tray.price))
+        }
+        if out.isEmpty { out.append(Entry(id: "base", name: item.name, price: item.price)) }
+        return out
+    }
+
     private var groups: [MenuService.CategoryGroup] {
         menu.categories.compactMap { group in
             let items = group.items.filter {
@@ -720,18 +886,22 @@ private struct LabelDishPicker: View {
                 ForEach(groups) { group in
                     Section("\(group.icon) \(group.name)") {
                         ForEach(group.items) { item in
-                            Button {
-                                let spice = min(max(item.spiceLevel, 0), 4)
-                                onPick(item.name,
-                                       item.spiceLevel > 0 ? "Spice Level: \(spiceLabels[spice])" : nil,
-                                       item.price)
-                                dismiss()
-                            } label: {
-                                HStack {
-                                    Text(item.name).foregroundColor(.primary)
-                                    Spacer()
-                                    Image(systemName: "plus.circle.fill")
-                                        .foregroundColor(Color(red: 0.788, green: 0.659, blue: 0.298))
+                            ForEach(entries(for: item)) { entry in
+                                Button {
+                                    let spice = min(max(item.spiceLevel, 0), 4)
+                                    onPick(entry.name,
+                                           item.spiceLevel > 0 ? "Spice Level: \(spiceLabels[spice])" : nil,
+                                           entry.price)
+                                    dismiss()
+                                } label: {
+                                    HStack {
+                                        Text(entry.name).foregroundColor(.primary)
+                                        Spacer()
+                                        Text(String(format: "$%.2f", entry.price))
+                                            .foregroundColor(.secondary).monospacedDigit()
+                                        Image(systemName: "plus.circle.fill")
+                                            .foregroundColor(Color(red: 0.788, green: 0.659, blue: 0.298))
+                                    }
                                 }
                             }
                         }

@@ -21,6 +21,9 @@ struct Order: Codable, Identifiable {
     let createdAt: String
     var isTest: Bool?
     var isVip: Bool?
+    /// What the customer added on top, already inside `total`. Nil when none, and
+    /// on every row written before tips existed.
+    var tip: Double?
     /// "pos" or "online". Nil on rows written before the column existed, or by
     /// a build that does not know about it — see `isWalkIn`.
     var source: String?
@@ -50,6 +53,7 @@ struct Order: Codable, Identifiable {
         case paymentMethod = "payment_method"
         case createdAt = "created_at"
         case isTest = "is_test"
+        case tip
         case source
         case isVip = "is_vip"
     }
