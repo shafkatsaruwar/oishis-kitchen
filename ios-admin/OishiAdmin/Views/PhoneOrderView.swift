@@ -23,6 +23,9 @@ struct PhoneOrderView: View {
     }
 
     struct Line: Identifiable {
+        /// `variantKey` of a line typed in by hand instead of picked from the menu.
+        static let customKey = "custom"
+
         let id = UUID()
         let itemID: UUID
         let variantKey: String
@@ -30,7 +33,18 @@ struct PhoneOrderView: View {
         var unitPrice: Double
         var quantity: Int
         var spiceLabel: String?
+
+        var isCustom: Bool { variantKey == Self.customKey }
+
+        /// What the order row stores in `special_instructions`. A hand-typed item has
+        /// no spice, and the website saves it with an empty string, not a missing key.
+        var specialInstructions: String? {
+            if isCustom { return "" }
+            return spiceLabel.map { "Spice Level: \($0)" }
+        }
     }
+
+    private enum CustomField { case name, qty, price }
 
     @State private var lines: [Line] = []
     @State private var chosenVariant: [UUID: String] = [:]
@@ -38,6 +52,11 @@ struct PhoneOrderView: View {
     @State private var selectedCategory: String? = nil
     @State private var searchText = ""
     @State private var showDetails = false
+    // The CUSTOM ITEM box: anything not on the menu.
+    @State private var customName = ""
+    @State private var customQty = "1"
+    @State private var customPrice = ""
+    @FocusState private var customFocus: CustomField?
 
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
     private let spiceLabels = ["No Spice", "Mild", "Medium", "Spicy", "Extra Hot"]
@@ -48,6 +67,32 @@ struct PhoneOrderView: View {
 
     private var itemCount: Int { lines.reduce(0) { $0 + $1.quantity } }
     private var subtotal: Double { lines.reduce(0) { $0 + $1.unitPrice * Double($1.quantity) } }
+
+    private var customLines: [Line] { lines.filter(\.isCustom) }
+
+    /// A whole number, 1 or more. "", "0", "2.5" and "-1" are not.
+    private var customCount: Int? {
+        guard let n = Int(customQty.trimmingCharacters(in: .whitespaces)), n >= 1 else { return nil }
+        return n
+    }
+
+    private var customAmount: Double? { Self.priceValue(customPrice) }
+
+    /// Add stays off until there is a name, a price above 0 and a quantity of 1+.
+    private var canAddCustom: Bool {
+        !customName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            && customAmount != nil && customCount != nil
+    }
+
+    /// Dollars and cents above zero, rounded to the cent. A "$" and spaces are
+    /// tolerated; a comma is not, so "1,000" is refused instead of quietly
+    /// becoming $1.00.
+    private static func priceValue(_ text: String) -> Double? {
+        let cleaned = text.replacingOccurrences(of: "$", with: "").trimmingCharacters(in: .whitespaces)
+        guard let value = Double(cleaned), value.isFinite else { return nil }
+        let cents = (value * 100).rounded() / 100
+        return cents > 0 ? cents : nil
+    }
 
     private var visibleGroups: [MenuService.CategoryGroup] {
         menu.categories.compactMap { group in
@@ -126,6 +171,8 @@ struct PhoneOrderView: View {
     private var menuList: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 20) {
+                customItemBox
+
                 if menu.isLoading && menu.items.isEmpty {
                     HStack { Spacer(); ProgressView("Loading menu…"); Spacer() }
                         .padding(.top, 60)
@@ -157,6 +204,167 @@ struct PhoneOrderView: View {
             .padding(.bottom, 24)
         }
         .background(Color(.systemGroupedBackground))
+        // The number pad has no Return key on a phone; dragging the list puts it away.
+        .scrollDismissesKeyboard(.interactively)
+    }
+
+    // MARK: - Custom item
+
+    /// Anything not on the menu: any name, any price, any quantity. No 8-serving
+    /// minimum and no spice, because it is not a dish. Mirrors the CUSTOM ITEM box on
+    /// the website's New Phone Order (PhoneOrderDialog.jsx).
+    private var customItemBox: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("CUSTOM ITEM")
+                .font(.caption.weight(.bold)).foregroundColor(.secondary)
+
+            // One row, like the website, when it fits. A phone is too narrow for that,
+            // so there the name gets a line to itself. Bottom-aligned: the labels sit
+            // above the boxes, and Add lines up with the boxes.
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .bottom, spacing: 8) {
+                    customField("Name", focus: .name) { nameField }.frame(minWidth: 220)
+                    customField("Qty", focus: .qty) { qtyField }.frame(width: 72)
+                    customField("Price ($)", focus: .price) { priceField }.frame(width: 120)
+                    addCustomButton
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    customField("Name", focus: .name) { nameField }
+                    HStack(alignment: .bottom, spacing: 8) {
+                        customField("Qty", focus: .qty) { qtyField }.frame(width: 64)
+                        customField("Price ($)", focus: .price) { priceField }
+                        addCustomButton
+                    }
+                }
+            }
+
+            if !customLines.isEmpty {
+                VStack(spacing: 0) {
+                    ForEach(customLines) { line in
+                        if line.id != customLines.first?.id { Divider() }
+                        customLineRow(line)
+                    }
+                }
+            }
+        }
+        .padding(14)
+        .background(RoundedRectangle(cornerRadius: 16).fill(gold.opacity(0.08)))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16)
+                .strokeBorder(gold.opacity(0.55), style: StrokeStyle(lineWidth: 1.5, dash: [6, 4]))
+        )
+    }
+
+    /// A field with its label above it. The label stays put once there is text in
+    /// the field, which a placeholder would not ("1" in Qty needs saying what it is).
+    /// The whole box is the target: a tap anywhere in it, not just on the text, puts
+    /// the cursor in the field.
+    private func customField<Content: View>(_ title: String, focus: CustomField, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+            content()
+                .frame(maxHeight: .infinity)
+                .padding(.horizontal, 10)
+                .frame(height: 44)
+                .background(RoundedRectangle(cornerRadius: 10).fill(Color(.systemBackground)))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color(.separator), lineWidth: 1))
+                .contentShape(RoundedRectangle(cornerRadius: 10))
+                .onTapGesture { customFocus = focus }
+        }
+    }
+
+    private var nameField: some View {
+        TextField("Anything not on the menu", text: $customName)
+            .focused($customFocus, equals: .name)
+            .submitLabel(.next)
+            .onSubmit { customFocus = .qty }
+            .accessibilityLabel("Custom item name")
+    }
+
+    private var qtyField: some View {
+        TextField("Qty", text: $customQty)
+            .keyboardType(.numberPad)
+            .multilineTextAlignment(.center)
+            .focused($customFocus, equals: .qty)
+            .accessibilityLabel("Custom item quantity")
+    }
+
+    private var priceField: some View {
+        HStack(spacing: 4) {
+            Text("$").foregroundColor(.secondary)
+            TextField("0.00", text: $customPrice)
+                .keyboardType(.decimalPad)
+                .focused($customFocus, equals: .price)
+                .accessibilityLabel("Custom item price")
+        }
+    }
+
+    private var addCustomButton: some View {
+        Button(action: addCustom) {
+            Text("Add")
+                .fontWeight(.bold).foregroundColor(.white)
+                .padding(.horizontal, 22).frame(height: 44)
+                .background(Capsule().fill(canAddCustom ? gold : Color(.tertiaryLabel)))
+        }
+        .buttonStyle(.plain)
+        .disabled(!canAddCustom)
+        .accessibilityLabel("Add custom item")
+    }
+
+    private func customLineRow(_ line: Line) -> some View {
+        HStack(spacing: 10) {
+            Text(line.name)
+                .font(.subheadline).lineLimit(1).truncationMode(.tail)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(String(format: "$%.2f", line.unitPrice))
+                .font(.subheadline.weight(.semibold)).monospacedDigit().foregroundColor(gold)
+            Button { withAnimation(.spring(duration: 0.25)) { bumpCustom(line, by: -1) } } label: {
+                Image(systemName: "minus.circle.fill").font(.title2).foregroundColor(gold)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())   // the 40pt square, not just the glyph
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("One fewer \(line.name)")
+            // Never wraps: "12" must not split into two stacked digits.
+            Text("\(line.quantity)")
+                .font(.subheadline).fontWeight(.heavy).monospacedDigit()
+                .lineLimit(1).fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 26)
+            Button { withAnimation(.spring(duration: 0.25)) { bumpCustom(line, by: 1) } } label: {
+                Image(systemName: "plus.circle.fill").font(.title2).foregroundColor(gold)
+                    .frame(width: 40, height: 40)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("One more \(line.name)")
+        }
+        .padding(.vertical, 2)
+    }
+
+    private func addCustom() {
+        guard canAddCustom, let amount = customAmount, let count = customCount else { return }
+        withAnimation(.spring(duration: 0.3)) {
+            lines.append(Line(
+                itemID: UUID(),
+                variantKey: Line.customKey,
+                name: customName.trimmingCharacters(in: .whitespacesAndNewlines),
+                unitPrice: amount,
+                quantity: count,
+                spiceLabel: nil
+            ))
+        }
+        // Ready for the next one, with the keyboard out of the way of the list.
+        customName = ""
+        customPrice = ""
+        customQty = "1"
+        customFocus = nil
+    }
+
+    /// Their own − / +. Going to zero removes the line; there is no minimum to fall below.
+    private func bumpCustom(_ line: Line, by delta: Int) {
+        guard let idx = lines.firstIndex(where: { $0.id == line.id }) else { return }
+        lines[idx].quantity += delta
+        if lines[idx].quantity <= 0 { lines.remove(at: idx) }
     }
 
     @ViewBuilder
@@ -606,7 +814,7 @@ private struct PhoneOrderDetailsView: View {
                 name: line.name,
                 quantity: line.quantity,
                 price: line.unitPrice,
-                specialInstructions: line.spiceLabel.map { "Spice Level: \($0)" }
+                specialInstructions: line.specialInstructions
             )
         }
         let notes = specialRequests.trimmingCharacters(in: .whitespacesAndNewlines)

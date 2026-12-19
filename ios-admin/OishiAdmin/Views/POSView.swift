@@ -106,6 +106,8 @@ struct POSView: View {
     @State private var searchText = ""
     @State private var customName = ""
     @State private var customPrice = ""
+    /// How many of the custom item, so ten of something is one add. Starts at 1.
+    @State private var customQty = "1"
     /// nil = All, "favorites" = the starred chip, otherwise a category name.
     @State private var category: String?
     /// The opening section is chosen once per launch. After that the chips are
@@ -1299,22 +1301,42 @@ struct POSView: View {
     private var customAmountControl: some View {
         if showCustomAmount {
             VStack(spacing: 8) {
-                HStack(spacing: 8) {
-                    TextField("Name", text: $customName)
-                        .textFieldStyle(.roundedBorder)
-                    TextField("$", text: $customPrice)
-                        .textFieldStyle(.roundedBorder)
-                        .keyboardType(.numbersAndPunctuation)
-                        .frame(width: 76)
+                // Labels sit above the fields: the Qty box holds "1", which says
+                // nothing about what it is.
+                HStack(alignment: .bottom, spacing: 8) {
+                    customAmountField("Name") {
+                        TextField("e.g. Setup fee", text: $customName)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    customAmountField("Qty") {
+                        TextField("Qty", text: $customQty)
+                            .textFieldStyle(.roundedBorder)
+                            .keyboardType(.numberPad)
+                            .multilineTextAlignment(.center)
+                            .accessibilityLabel("Quantity")
+                    }
+                    .frame(width: 52)
+                    customAmountField("Price") {
+                        TextField("$", text: $customPrice)
+                            .textFieldStyle(.roundedBorder)
+                            .keyboardType(.numbersAndPunctuation)
+                    }
+                    .frame(width: 76)
                     Button(action: addCustomAmount) {
                         Image(systemName: "plus.circle.fill")
-                            .font(.title2).foregroundColor(gold)
+                            .font(.title2)
+                            .foregroundColor(canAddCustomAmount ? gold : Color(.tertiaryLabel))
+                            // The icon stays small so the Name box keeps its width, but a
+                            // fingertip gets a target bigger than the glyph.
+                            .contentShape(Rectangle().inset(by: -8))
                     }
                     .buttonStyle(.plain)
+                    .disabled(!canAddCustomAmount)
+                    .accessibilityLabel("Add custom amount")
                 }
                 Button("Cancel") {
                     showCustomAmount = false
-                    customName = ""; customPrice = ""
+                    customName = ""; customPrice = ""; customQty = "1"
                 }
                 .font(.caption).foregroundColor(.secondary)
             }
@@ -1330,14 +1352,34 @@ struct POSView: View {
         }
     }
 
+    private func customAmountField<Content: View>(_ title: String, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption2.weight(.semibold)).foregroundColor(.secondary)
+            content()
+        }
+    }
+
+    /// A whole number, 1 or more. "", "0", "2.5" and "-1" are not.
+    private var customQtyValue: Int? {
+        guard let n = Int(customQty.trimmingCharacters(in: .whitespaces)), n >= 1 else { return nil }
+        return n
+    }
+
+    /// The price rule is the one the Register has always had: any number, so a
+    /// negative amount still works as a discount. Add only wakes up with a name, a
+    /// price and a quantity of 1 or more.
+    private var canAddCustomAmount: Bool {
+        guard let price = Double(customPrice), price.isFinite else { return false }
+        return !customName.trimmingCharacters(in: .whitespaces).isEmpty && customQtyValue != nil
+    }
+
     private func addCustomAmount() {
-        guard let price = Double(customPrice),
-              !customName.trimmingCharacters(in: .whitespaces).isEmpty else { return }
+        guard canAddCustomAmount, let price = Double(customPrice), let count = customQtyValue else { return }
         lines.append(Line(key: "custom-\(UUID().uuidString)",
                           name: customName.trimmingCharacters(in: .whitespaces),
                           price: (price * 100).rounded() / 100,
-                          quantity: 1))
-        customName = ""; customPrice = ""
+                          quantity: count))
+        customName = ""; customPrice = ""; customQty = "1"
         showCustomAmount = false
     }
 
