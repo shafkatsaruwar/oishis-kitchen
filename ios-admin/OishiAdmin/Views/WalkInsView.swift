@@ -10,6 +10,8 @@ struct WalkInsView: View {
 
     @State private var search = ""
     @State private var showAll = false
+    /// The day the list shows when not on All. Starts at today.
+    @State private var day = Date()
 
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
 
@@ -18,8 +20,9 @@ struct WalkInsView: View {
     }
 
     private var shown: [Order] {
-        let startOfDay = Calendar.current.startOfDay(for: Date())
-        let base = showAll ? walkIns : walkIns.filter { (parseCreated($0) ?? .distantPast) >= startOfDay }
+        let base = showAll
+            ? walkIns
+            : walkIns.filter { Calendar.current.isDate(parseCreated($0) ?? .distantPast, inSameDayAs: day) }
         let q = search.trimmingCharacters(in: .whitespaces).lowercased()
         guard !q.isEmpty else { return base }
         return base.filter { order in
@@ -30,6 +33,13 @@ struct WalkInsView: View {
 
     private var takings: Double { shown.reduce(0) { $0 + $1.total } }
 
+    /// "all time", "today", or the chosen day, e.g. "on 18 Dec".
+    private var periodLabel: String {
+        if showAll { return "all time" }
+        if Calendar.current.isDateInToday(day) { return "today" }
+        return "on " + day.formatted(.dateTime.day().month(.abbreviated))
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -39,12 +49,18 @@ struct WalkInsView: View {
                             Text(String(format: "$%.2f", takings))
                                 .font(.system(size: 30, weight: .heavy, design: .rounded))
                                 .foregroundColor(gold).monospacedDigit()
-                            Text("\(shown.count) sale\(shown.count == 1 ? "" : "s") \(showAll ? "all time" : "today")")
+                            Text("\(shown.count) sale\(shown.count == 1 ? "" : "s") \(periodLabel)")
                                 .font(.caption).foregroundColor(.secondary)
                         }
                         Spacer()
+                        // Pick any day. Hidden on All, which shows every day at once.
+                        if !showAll {
+                            DatePicker("Day", selection: $day, displayedComponents: .date)
+                                .labelsHidden()
+                                .accessibilityLabel("Choose a day")
+                        }
                         Picker("", selection: $showAll) {
-                            Text("Today").tag(false)
+                            Text("Day").tag(false)
                             Text("All").tag(true)
                         }
                         .pickerStyle(.segmented)
@@ -59,7 +75,7 @@ struct WalkInsView: View {
                             Image(systemName: "storefront")
                                 .font(.system(size: 36))
                                 .foregroundColor(.secondary.opacity(0.4))
-                            Text(showAll ? "No counter sales yet." : "No counter sales today.")
+                            Text(showAll ? "No counter sales yet." : "No counter sales \(periodLabel).")
                                 .font(.subheadline).foregroundColor(.secondary)
                         }
                         .frame(maxWidth: .infinity)
