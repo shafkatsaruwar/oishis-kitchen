@@ -64,6 +64,20 @@ describe('offline smoke: cached shell + last-known data', () => {
     expect(isOnline()).toBe(false);
   });
 
+  it('restores saved data with its real age, so it is refetched once online', () => {
+    const fetchedAt = Date.now() - 2 * 60 * 60 * 1000;
+    const onlineClient = new QueryClient();
+    onlineClient.setQueryData(['walk-in-orders'], [{ order_number: 'OLD001' }], { updatedAt: fetchedAt });
+    persistQueryClient(onlineClient, storage);
+
+    const reloaded = new QueryClient({ defaultOptions: { queries: { staleTime: 30 * 1000 } } });
+    hydrateQueryClient(reloaded, storage);
+
+    const state = reloaded.getQueryState(['walk-in-orders']);
+    expect(state.dataUpdatedAt).toBe(fetchedAt);
+    expect(reloaded.getQueryCache().find({ queryKey: ['walk-in-orders'] }).isStaleByTime(30 * 1000)).toBe(true);
+  });
+
   it('reads a previously viewed order from last-known storage when offline', () => {
     const known = createLastKnown(storage);
     known.set('order:XYZ789', { order_number: 'XYZ789', items: [{ name: 'Daal', quantity: 8 }] });

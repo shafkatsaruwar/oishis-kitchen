@@ -11,6 +11,7 @@ export function dehydrateQueries(client) {
     .map((query) => ({
       queryKey: query.queryKey,
       data: query.state.data,
+      dataUpdatedAt: query.state.dataUpdatedAt,
     }));
 }
 
@@ -35,7 +36,12 @@ export function hydrateQueryClient(client, storage = defaultStorage()) {
     }
     for (const entry of parsed.queries) {
       if (!entry || !entry.queryKey) continue;
-      client.setQueryData(entry.queryKey, entry.data);
+      // Keep the data's real age. Restored without one, it counts as fetched
+      // just now, so a page opened after a reload never asks the server and
+      // shows whatever was saved — sales rung up on the iPad included missing.
+      client.setQueryData(entry.queryKey, entry.data, {
+        updatedAt: entry.dataUpdatedAt ?? parsed.savedAt ?? 0,
+      });
     }
     return { restored: parsed.queries.length };
   } catch {
