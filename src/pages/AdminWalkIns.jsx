@@ -66,6 +66,8 @@ export default function AdminWalkIns() {
       return data;
     },
     enabled: isAdmin,
+    // Sales also come from the iPad register; a tab left open picks them up.
+    refetchInterval: 30_000,
   });
 
   const walkIns = useMemo(
