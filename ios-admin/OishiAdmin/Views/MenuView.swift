@@ -13,7 +13,19 @@ struct MenuView: View {
     @State private var pendingDelete: MenuItem?
     @State private var deleteError: String?
     @State private var expanded: Set<String> = []
+    @State private var sectionError: String?
     private let gold = Color(red: 0.788, green: 0.659, blue: 0.298)
+
+    /// Applies a section-wide switch. A refused change is shown, not swallowed.
+    private func sectionUpdate(_ category: String, website: Bool? = nil, register: Bool? = nil) {
+        Task {
+            do {
+                try await menuService.setSectionVisibility(category: category, website: website, register: register)
+            } catch {
+                sectionError = "Couldn't update \(category): \(error.localizedDescription)"
+            }
+        }
+    }
 
     var body: some View {
         NavigationStack {
@@ -54,6 +66,29 @@ struct MenuView: View {
                         ForEach(menuService.categories) { cat in
                             Section {
                                 if expanded.contains(cat.name) {
+                                    // One switch for the whole section, so a whole section can be
+                                    // taken off the website or the counter in one go.
+                                    Menu {
+                                        Section("Website") {
+                                            Button("Show whole section on website") {
+                                                sectionUpdate(cat.name, website: true)
+                                            }
+                                            Button("Hide whole section from website", role: .destructive) {
+                                                sectionUpdate(cat.name, website: false)
+                                            }
+                                        }
+                                        Section("Register") {
+                                            Button("Show whole section on Register") {
+                                                sectionUpdate(cat.name, register: true)
+                                            }
+                                            Button("Hide whole section from Register", role: .destructive) {
+                                                sectionUpdate(cat.name, register: false)
+                                            }
+                                        }
+                                    } label: {
+                                        Label("Section settings: \(cat.name)", systemImage: "slider.horizontal.3")
+                                            .font(.subheadline).foregroundColor(gold)
+                                    }
                                     ForEach(cat.items) { item in
                                         MenuItemRow(item: item) { editingItem = item }
                                             // Not a full swipe: a delete should take two
@@ -197,6 +232,14 @@ struct MenuView: View {
             Button("OK", role: .cancel) { deleteError = nil }
         } message: {
             Text(deleteError ?? "")
+        }
+        .alert("Couldn't save", isPresented: Binding(
+            get: { sectionError != nil },
+            set: { if !$0 { sectionError = nil } }
+        )) {
+            Button("OK", role: .cancel) { sectionError = nil }
+        } message: {
+            Text(sectionError ?? "")
         }
     }
 
@@ -428,6 +471,11 @@ struct MenuItemEditSheet: View {
                     }
 
                     Toggle("Show on website", isOn: $draft.isAvailable)
+                    // Its own switch: a dish can be on the counter and off the website, or the reverse.
+                    Toggle("Show on Register", isOn: Binding(
+                        get: { draft.onRegister },
+                        set: { draft.showOnRegister = $0 }
+                    ))
                         .tint(.green)
                 }
 

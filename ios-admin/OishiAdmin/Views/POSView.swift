@@ -1453,9 +1453,9 @@ struct POSView: View {
     private var visibleGroups: [MenuService.CategoryGroup] {
         menu.categories.compactMap { group in
             let items = group.items.filter {
-                // Switched off "Show on website" is still on the counter. The website
-                // only lists available dishes, so those never reach an online customer.
-                (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
+                // The counter's own switch. Website visibility is separate: the website
+                // only lists available dishes, so a dish off there never reaches online customers.
+                $0.onRegister && (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
             }
             guard !items.isEmpty else { return nil }
             var g = group

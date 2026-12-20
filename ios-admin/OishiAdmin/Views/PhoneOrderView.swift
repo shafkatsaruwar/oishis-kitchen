@@ -104,7 +104,7 @@ struct PhoneOrderView: View {
         menu.categories.compactMap { group in
             guard selectedCategory == nil || group.name == selectedCategory else { return nil }
             let items = group.items.filter {
-                $0.isAvailable && (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
+                $0.onRegister && (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
             }
             guard !items.isEmpty else { return nil }
             var g = group

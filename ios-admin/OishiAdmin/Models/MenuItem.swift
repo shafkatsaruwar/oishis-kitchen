@@ -14,6 +14,11 @@ struct MenuItem: Codable, Identifiable {
     var minQty: Int
     var isAvailable: Bool
     var displayOrder: Int
+    /// Optional so a menu cached before this column existed still decodes. Nil means on.
+    var showOnRegister: Bool?
+
+    /// On the counter (Register and phone orders). Separate from the website.
+    var onRegister: Bool { showOnRegister ?? true }
 
     enum CodingKeys: String, CodingKey {
         case id, category, name, description, price, options
@@ -24,6 +29,7 @@ struct MenuItem: Codable, Identifiable {
         case minQty         = "min_qty"
         case isAvailable    = "is_available"
         case displayOrder   = "display_order"
+        case showOnRegister = "show_on_register"
     }
 }
 

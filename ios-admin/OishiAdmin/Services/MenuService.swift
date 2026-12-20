@@ -103,6 +103,7 @@ class MenuService: ObservableObject {
             let min_qty: Int
             let options: [MenuItemOption]?
             let tray_options: [MenuItemTrayOption]?
+            let show_on_register: Bool
         }
         let body = ItemUpdate(
             name: item.name,
@@ -112,7 +113,8 @@ class MenuService: ObservableObject {
             is_available: item.isAvailable,
             min_qty: item.minQty,
             options: item.options,
-            tray_options: item.trayOptions
+            tray_options: item.trayOptions,
+            show_on_register: item.onRegister
         )
         try await client
             .from("menu_items")
@@ -121,6 +123,25 @@ class MenuService: ObservableObject {
             .execute()
         if let idx = items.firstIndex(where: { $0.id == item.id }) {
             items[idx] = item
+        }
+        writeCache(items)
+    }
+
+    /// Sets the website and/or counter switch on every dish in one section. A nil
+    /// argument leaves that switch alone. Only dishes in the section are touched.
+    func setSectionVisibility(category: String, website: Bool? = nil, register: Bool? = nil) async throws {
+        var patch: [String: Bool] = [:]
+        if let website { patch["is_available"] = website }
+        if let register { patch["show_on_register"] = register }
+        guard !patch.isEmpty else { return }
+        try await client
+            .from("menu_items")
+            .update(patch)
+            .eq("category", value: category)
+            .execute()
+        for idx in items.indices where items[idx].category == category {
+            if let website { items[idx].isAvailable = website }
+            if let register { items[idx].showOnRegister = register }
         }
         writeCache(items)
     }
