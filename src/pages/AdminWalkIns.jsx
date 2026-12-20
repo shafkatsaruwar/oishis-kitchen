@@ -19,6 +19,23 @@ const startOfToday = () => {
   return d;
 };
 
+/** A timestamp's calendar day here, as yyyy-mm-dd — what a date input holds. */
+const localDay = (when) => {
+  const d = new Date(when);
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
+
+/** "Dec 19, 2026" for a yyyy-mm-dd, read as a local date rather than UTC midnight. */
+const dayLabel = (day) => {
+  const [y, m, d] = day.split('-').map(Number);
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+  });
+};
+
 const methodLabel = { cash: '💵 Cash', venmo: '💙 Venmo', zelle: '💜 Zelle' };
 
 /**
@@ -32,7 +49,9 @@ export default function AdminWalkIns() {
   const { user } = useAuth();
   const [search, setSearch] = useState('');
   const [invoiceOrder, setInvoiceOrder] = useState(null);
-  const [showAll, setShowAll] = useState(false);
+  // 'today' | 'all' | 'day' (the date picked in `day`, yyyy-mm-dd)
+  const [view, setView] = useState('today');
+  const [day, setDay] = useState('');
 
   const isAdmin = user?.email === ADMIN_EMAIL;
 
@@ -60,7 +79,12 @@ export default function AdminWalkIns() {
   }, [walkIns]);
 
   const shown = useMemo(() => {
-    const base = showAll ? walkIns : today;
+    const base =
+      view === 'all'
+        ? walkIns
+        : view === 'day'
+          ? walkIns.filter((o) => localDay(o.created_at) === day)
+          : today;
     const q = search.trim().toLowerCase();
     if (!q) return base;
     return base.filter(
@@ -68,7 +92,9 @@ export default function AdminWalkIns() {
         o.order_number?.toLowerCase().includes(q) ||
         o.items?.some((i) => i.name?.toLowerCase().includes(q))
     );
-  }, [walkIns, today, showAll, search]);
+  }, [walkIns, today, view, day, search]);
+
+  const period = view === 'all' ? 'all time' : view === 'day' ? `on ${dayLabel(day)}` : 'today';
 
   const takings = useMemo(
     () => shown.reduce((sum, o) => sum + Number(o.total || 0), 0),
@@ -94,8 +120,7 @@ export default function AdminWalkIns() {
               {money(takings)}
             </span>
             <span className="text-xs text-gray-500">
-              {shown.length} sale{shown.length === 1 ? '' : 's'}
-              {showAll ? ' all time' : ' today'}
+              {shown.length} sale{shown.length === 1 ? '' : 's'} {period}
             </span>
           </span>
         </div>
@@ -113,15 +138,32 @@ export default function AdminWalkIns() {
             </div>
             <Button
               variant="outline"
-              onClick={() => setShowAll(false)}
-              className={cn('border-gray-300', !showAll && 'bg-gray-900 text-white border-gray-900')}
+              onClick={() => {
+                setView('today');
+                setDay('');
+              }}
+              className={cn('border-gray-300', view === 'today' && 'bg-gray-900 text-white border-gray-900')}
             >
               Today
             </Button>
+            <Input
+              type="date"
+              value={day}
+              max={localDay(new Date())}
+              onChange={(e) => {
+                setDay(e.target.value);
+                setView(e.target.value ? 'day' : 'today');
+              }}
+              aria-label="Show one date"
+              className={cn('w-auto', view === 'day' && 'border-gray-900 ring-1 ring-gray-900')}
+            />
             <Button
               variant="outline"
-              onClick={() => setShowAll(true)}
-              className={cn('border-gray-300', showAll && 'bg-gray-900 text-white border-gray-900')}
+              onClick={() => {
+                setView('all');
+                setDay('');
+              }}
+              className={cn('border-gray-300', view === 'all' && 'bg-gray-900 text-white border-gray-900')}
             >
               All
             </Button>
@@ -132,7 +174,7 @@ export default function AdminWalkIns() {
           <p className="text-center text-gray-600 py-10">Loading…</p>
         ) : shown.length === 0 ? (
           <p className="text-center text-gray-600 py-10">
-            {showAll ? 'No counter sales yet.' : 'No counter sales today.'}
+            {view === 'all' ? 'No counter sales yet.' : `No counter sales ${period}.`}
           </p>
         ) : (
           <Card className="bg-white">
