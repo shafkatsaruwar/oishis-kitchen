@@ -5,10 +5,11 @@ import { useAuth } from '@/lib/AuthContext';
 import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Button } from '@/components/ui/button';
-import { Store, Receipt, Search } from 'lucide-react';
+import { Store, Receipt, Search, Download } from 'lucide-react';
 import InvoiceDialog from '@/components/admin/InvoiceDialog';
 import { isWalkIn } from '@/lib/orderSource';
 import { cn } from '@/lib/utils';
+import { toast } from 'sonner';
 
 const money = (n) => `$${Number(n || 0).toFixed(2)}`;
 
@@ -37,6 +38,72 @@ const dayLabel = (day) => {
 };
 
 const methodLabel = { cash: '💵 Cash', venmo: '💙 Venmo', zelle: '💜 Zelle' };
+const methodName = { cash: 'Cash', venmo: 'Venmo', zelle: 'Zelle' };
+
+const MONEY = '$#,##0.00';
+const bold = (value) => ({ value, fontWeight: 'bold' });
+
+/**
+ * One row per dish, so the sheet can be sorted and summed by dish. The order
+ * total sits on each order's first row only: repeated on every line, summing
+ * the column would count an order once per dish.
+ *
+ * Excel has no time zones, so the date is written as the local wall-clock time
+ * — an 11:17 PM sale stays on its own day instead of moving to tomorrow (UTC).
+ */
+async function exportWalkInsToExcel(orders, fileName) {
+  const { default: writeExcelFile } = await import('write-excel-file/browser');
+
+  const header = [
+    'Date', 'Time', 'Order #', 'Dish', 'Qty', 'Unit price', 'Line total',
+    'Order total', 'Payment', 'Customer', 'Notes',
+  ].map(bold);
+  const rows = [header];
+  let grandTotal = 0;
+
+  // Oldest first reads like the day happened.
+  for (const order of [...orders].reverse()) {
+    const at = new Date(order.created_at);
+    const wallClock = new Date(Date.UTC(at.getFullYear(), at.getMonth(), at.getDate(), at.getHours(), at.getMinutes()));
+    const time = at.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+    const items = order.items?.length ? order.items : [{ name: '(no items)', quantity: 0, price: 0 }];
+    grandTotal += Number(order.total || 0);
+
+    items.forEach((item, i) => {
+      const first = i === 0;
+      const notes = [item.special_instructions, first ? order.special_requests : null]
+        .filter(Boolean)
+        .join(' · ');
+      const qty = Number(item.quantity || 0);
+      const price = Number(item.price || 0);
+      rows.push([
+        { value: wallClock, type: Date, format: 'mmm d, yyyy' },
+        time,
+        order.order_number,
+        item.name,
+        { value: qty, type: Number },
+        { value: price, type: Number, format: MONEY },
+        { value: Math.round(qty * price * 100) / 100, type: Number, format: MONEY },
+        first ? { value: Number(order.total || 0), type: Number, format: MONEY } : null,
+        first ? methodName[order.payment_method] || order.payment_method || '' : null,
+        first ? order.customer_name || '' : null,
+        notes || null,
+      ]);
+    });
+  }
+
+  rows.push([
+    bold('Total'), null, bold(`${orders.length} sale${orders.length === 1 ? '' : 's'}`), null, null, null, null,
+    { value: Math.round(grandTotal * 100) / 100, type: Number, format: MONEY, fontWeight: 'bold' },
+    null, null, null,
+  ]);
+
+  const columns = [
+    { width: 14 }, { width: 10 }, { width: 10 }, { width: 32 }, { width: 6 }, { width: 11 },
+    { width: 11 }, { width: 12 }, { width: 10 }, { width: 18 }, { width: 36 },
+  ];
+  await writeExcelFile(rows, { columns, sheet: 'Walk-ins', stickyRowsCount: 1 }).toFile(fileName);
+}
 
 /**
  * Counter sales, kept out of Orders.
@@ -103,6 +170,21 @@ export default function AdminWalkIns() {
     [shown]
   );
 
+  const [exporting, setExporting] = useState(false);
+  // Exports exactly what is on screen: the chosen day (or all) and any search.
+  const exportShown = async () => {
+    const fileDay = view === 'day' ? day : localDay(new Date());
+    const fileName = view === 'all' ? `walk-ins-all-to-${fileDay}.xlsx` : `walk-ins-${fileDay}.xlsx`;
+    setExporting(true);
+    try {
+      await exportWalkInsToExcel(shown, fileName);
+    } catch (err) {
+      toast.error(`Could not export: ${err.message || 'unknown error'}`);
+    } finally {
+      setExporting(false);
+    }
+  };
+
   if (!isAdmin) {
     return (
       <div className="min-h-screen flex items-center justify-center">
@@ -168,6 +250,14 @@ export default function AdminWalkIns() {
               className={cn('border-gray-300', view === 'all' && 'bg-gray-900 text-white border-gray-900')}
             >
               All
+            </Button>
+            <Button
+              onClick={exportShown}
+              disabled={exporting || shown.length === 0}
+              className="bg-green-700 hover:bg-green-800 text-white"
+            >
+              <Download className="w-4 h-4 mr-1.5" />
+              {exporting ? 'Exporting…' : 'Export to Excel'}
             </Button>
           </CardContent>
         </Card>
