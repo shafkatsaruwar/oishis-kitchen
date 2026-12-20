@@ -656,6 +656,17 @@ struct POSView: View {
                     .multilineTextAlignment(.leading)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
+                if !item.isAvailable {
+                    // Not on the website. Still sellable at the counter.
+                    Text("OFF WEBSITE")
+                        .font(.caption2).fontWeight(.heavy)
+                        .foregroundColor(.white)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Capsule().fill(Color.secondary))
+                        .padding(.top, 2)
+                        .accessibilityLabel("Not on the website")
+                }
+
                 if let chip = only?.chip, !chip.isEmpty {
                     // The size is what tells these tiles apart, so at bigger text it
                     // wraps rather than being cut off.
@@ -1442,7 +1453,9 @@ struct POSView: View {
     private var visibleGroups: [MenuService.CategoryGroup] {
         menu.categories.compactMap { group in
             let items = group.items.filter {
-                $0.isAvailable && (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
+                // Switched off "Show on website" is still on the counter. The website
+                // only lists available dishes, so those never reach an online customer.
+                (searchText.isEmpty || $0.name.localizedCaseInsensitiveContains(searchText))
             }
             guard !items.isEmpty else { return nil }
             var g = group
