@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '../lib/supabase';
+import { backend } from '../lib/backend';
 import { motion } from 'framer-motion';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
@@ -188,7 +188,7 @@ export default function OrderOnline() {
   const { data: liveMenu, isLoading: loadingMenu, isError } = useQuery({
     queryKey: ['menu-items-available'],
     queryFn: async () => {
-      const { data, error } = await supabase
+      const { data, error } = await backend
         .from('menu_items')
         .select('*')
         .eq('is_available', true)
