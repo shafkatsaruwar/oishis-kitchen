@@ -1,5 +1,5 @@
 import React, { createContext, useState, useContext, useEffect } from 'react';
-import { supabase } from '@/lib/supabase';
+import { backend } from '@/lib/backend';
 import { lastKnown } from '@/lib/offline/lastKnown';
 
 const AuthContext = createContext();
@@ -34,8 +34,9 @@ export const AuthProvider = ({ children }) => {
       setTimeout(() => reject(new Error('auth-timeout')), 4000);
     });
 
-    Promise.race([supabase.auth.getSession(), timeout])
-      .then(({ data: { session } }) => {
+    Promise.race([backend.auth.getSession(), timeout])
+      .then(({ data }) => {
+        const session = data?.session ?? null;
         if (session?.user) apply(session);
         else if (!cachedUser) apply(null);
         setIsLoadingAuth(false);
@@ -45,22 +46,15 @@ export const AuthProvider = ({ children }) => {
         setIsLoadingAuth(false);
       });
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (session?.user) {
-        apply(session);
-      } else if (navigator.onLine) {
-        apply(null);
-      }
-    });
-
-    return () => subscription.unsubscribe();
+    // The Amplify client has no live auth listener: the session is read on load,
+    // and the login page reloads the app after sign-in or sign-out.
   }, []);
 
   const logout = async () => {
     rememberUser(null);
     setUser(null);
     setIsAuthenticated(false);
-    await supabase.auth.signOut();
+    await backend.auth.signOut();
   };
 
   return (
