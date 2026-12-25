@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { Minus, Plus, X } from 'lucide-react';
 import LabelSheet from './LabelSheet';
 

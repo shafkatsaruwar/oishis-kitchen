@@ -3,7 +3,7 @@ import { motion } from 'framer-motion';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { Calendar, MapPin, Phone, Mail, ChevronRight, Package, X } from 'lucide-react';
 import { toast } from 'sonner';
 import { Link, useNavigate } from 'react-router-dom';
@@ -22,11 +22,7 @@ export default function MyOrders() {
     queryKey: ['orders', user?.email],
     queryFn: async () => {
       if (!user?.email) return [];
-      const { data, error } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('customer_email', user.email)
-        .order('created_at', { ascending: false });
+      const { data, error } = await supabase.rpc('my_orders');
       if (error) throw error;
       return data;
     },
@@ -36,10 +32,7 @@ export default function MyOrders() {
   const cancelOrderMutation = useMutation({
     mutationFn: async (orderId) => {
       throwIfCannotWrite('Cancelling this order');
-      const { error } = await supabase
-        .from('orders')
-        .update({ status: 'cancelled' })
-        .eq('id', orderId);
+      const { error } = await supabase.rpc('cancel_my_order', { p_order_id: orderId });
       if (error) throw error;
     },
     onSuccess: () => {

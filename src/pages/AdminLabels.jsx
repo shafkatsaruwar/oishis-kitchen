@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { supabase, ADMIN_EMAIL } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
+import { ADMIN_EMAIL } from '@/lib/supabase';
 import { useAuth } from '@/lib/AuthContext';
 import { Card, CardContent } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';

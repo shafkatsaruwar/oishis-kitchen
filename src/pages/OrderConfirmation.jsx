@@ -6,7 +6,7 @@ import { Badge } from '@/components/ui/badge';
 import { CheckCircle, MapPin, Phone, Clock, Calendar, ShoppingBag, CreditCard, ArrowLeft, RotateCcw, Package, ChefHat, Star, Copy } from 'lucide-react';
 import { Link, useNavigate } from 'react-router-dom';
 import { createPageUrl } from '../utils';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { useAuth } from '@/lib/AuthContext';
 import { toast } from 'sonner';
 import { findCachedOrder } from '@/lib/offline/findOrder';
@@ -92,11 +92,8 @@ export default function OrderConfirmation() {
 
   const fetchOrder = async (num) => {
     try {
-      const { data } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('order_number', num)
-        .single();
+      const { data: rows } = await supabase.rpc('track_order', { p_order_number: num });
+      const data = rows?.[0] ?? null;
       setOrder(data || findCachedOrder(num, queryClientInstance));
     } catch (e) {
       setOrder(findCachedOrder(num, queryClientInstance));

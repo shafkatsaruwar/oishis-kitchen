@@ -6,7 +6,7 @@ import { Label } from '@/components/ui/label';
 import { Textarea } from '@/components/ui/textarea';
 import { useNavigate, useSearchParams, Link } from 'react-router-dom';
 import { createPageUrl } from '../utils';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { useAuth } from '@/lib/AuthContext';
 import { toast } from 'sonner';
 import emailjs from '@emailjs/browser';

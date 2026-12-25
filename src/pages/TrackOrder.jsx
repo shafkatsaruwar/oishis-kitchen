@@ -7,7 +7,7 @@ import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { Search, Package, ChefHat, Star, CheckCircle, MapPin, Phone, Calendar, Clock, CreditCard, ArrowLeft } from 'lucide-react';
 import { Link } from 'react-router-dom';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { createPageUrl } from '../utils';
 import { findCachedOrder } from '@/lib/offline/findOrder';
 import { isNetworkError, isOnline } from '@/lib/offline';
@@ -65,11 +65,8 @@ export default function TrackOrder() {
     setError('');
     setSearched(false);
     try {
-      const { data, error: err } = await supabase
-        .from('orders')
-        .select('*')
-        .eq('order_number', orderNum)
-        .single();
+      const { data: rows, error: err } = await supabase.rpc('track_order', { p_order_number: orderNum });
+      const data = rows?.[0] ?? null;
       if (err || !data) {
         const cached = findCachedOrder(orderNum, queryClientInstance);
         if (cached) {

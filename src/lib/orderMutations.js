@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { enqueueInsert, isNetworkError, isOnline, throwIfCannotWrite } from '@/lib/offline';
 import emailjs from '@emailjs/browser';
 

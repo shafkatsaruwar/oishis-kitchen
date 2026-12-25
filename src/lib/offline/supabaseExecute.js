@@ -1,4 +1,4 @@
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 
 function isUniqueViolation(error) {
   return error?.code === '23505' || /duplicate key|unique constraint/i.test(String(error?.message || ''));

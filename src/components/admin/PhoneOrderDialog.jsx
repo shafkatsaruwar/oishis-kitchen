@@ -3,7 +3,7 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/u
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useQuery } from '@tanstack/react-query';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { createPhoneOrder, sendOrderConfirmationEmail, TAX_RATE, round2 } from '@/lib/orderMutations';
 import { Minus, Plus, ChevronLeft } from 'lucide-react';
 import { cn } from '@/lib/utils';
