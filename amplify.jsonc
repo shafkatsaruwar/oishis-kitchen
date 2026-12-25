@@ -9,6 +9,7 @@
     "build": "npm run build",
     "output_directory": "dist"
   },
+  "spa_fallback": "/index.html",
   "backend": {
     "auth": {
       "appName": "oishis-kitchen",
