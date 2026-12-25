@@ -26,6 +26,18 @@ export default function Login() {
 
   const redirectTo = new URLSearchParams(window.location.search).get('redirect') || createPageUrl('Home');
 
+  const handleGoogleSignIn = async () => {
+    if (!isOnline()) {
+      toast.error('You are offline. Sign-in needs a network connection.');
+      return;
+    }
+    const { error } = await backend.auth.signIn.social({
+      provider: 'google',
+      callbackURL: window.location.origin + redirectTo,
+    });
+    if (error) toast.error('Google sign-in failed. Please try again.');
+  };
+
   const handleSignIn = async (e) => {
     e.preventDefault();
     if (!isOnline()) {
@@ -119,6 +131,22 @@ export default function Login() {
 
         <Card className="border-0 shadow-2xl">
           <CardContent className="p-8">
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              onClick={handleGoogleSignIn}
+              className="w-full border-gray-300 text-gray-700 hover:bg-gray-50 mb-4"
+            >
+              Continue with Google
+            </Button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="flex-1 h-px bg-gray-200" />
+              <span className="text-sm text-gray-400">or</span>
+              <div className="flex-1 h-px bg-gray-200" />
+            </div>
+
             {/* Tab switcher */}
             <div className="flex rounded-lg border border-gray-200 overflow-hidden mb-6">
               <button

@@ -15,6 +15,12 @@
       "appName": "oishis-kitchen",
       "emailAndPassword": {
         "enabled": true
+      },
+      "socialProviders": {
+        "google": {
+          "clientId": "715394261587-hb1hv7arltlv2conigql0n9mtdlm3ncl.apps.googleusercontent.com",
+          "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
+        }
       }
     }
   }
