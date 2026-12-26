@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { backend as supabase } from '@/lib/backend';
-import { ADMIN_EMAIL } from '@/lib/supabase';
+import { ADMIN_EMAIL } from '@/lib/admin';
 import { useAuth } from '@/lib/AuthContext';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';

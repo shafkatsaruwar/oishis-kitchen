@@ -8,7 +8,7 @@ import { useCart } from '../components/ordering/CartContext';
 import { Link } from 'react-router-dom';
 import { createPageUrl } from '../utils';
 import { useAuth } from '@/lib/AuthContext';
-import { ADMIN_EMAIL } from '@/lib/supabase';
+import { ADMIN_EMAIL } from '@/lib/admin';
 import { toast } from 'sonner';
 
 /** Admin-only: put anything in the cart at any price, then check out as usual. */

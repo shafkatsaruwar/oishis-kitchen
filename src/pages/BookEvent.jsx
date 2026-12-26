@@ -5,7 +5,7 @@ import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
 import { CheckCircle, ChevronLeft, Phone, Minus, Plus } from 'lucide-react';
-import { supabase } from '@/lib/supabase';
+import { backend as supabase } from '@/lib/backend';
 import { toast } from 'sonner';
 import { enqueueInsert, isNetworkError, isOnline } from '@/lib/offline';
 import { cn } from '@/lib/utils';

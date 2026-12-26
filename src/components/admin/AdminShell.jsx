@@ -3,7 +3,7 @@ import { createPageUrl } from '@/utils';
 import { useAuth } from '@/lib/AuthContext';
 import { useQuery } from '@tanstack/react-query';
 import { backend as supabase } from '@/lib/backend';
-import { ADMIN_EMAIL } from '@/lib/supabase';
+import { ADMIN_EMAIL } from '@/lib/admin';
 import {
   LayoutGrid,
   ClipboardList,

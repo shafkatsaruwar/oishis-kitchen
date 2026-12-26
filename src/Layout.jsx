@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { ShoppingCart, User, LogOut, UtensilsCrossed, Phone, MessageCircle } from 'lucide-react';
 import { CartProvider, useCart } from './components/ordering/CartContext';
 import { useAuth } from '@/lib/AuthContext';
-import { ADMIN_EMAIL } from '@/lib/supabase';
+import { ADMIN_EMAIL } from '@/lib/admin';
 import {
   DropdownMenu,
   DropdownMenuContent,

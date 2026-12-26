@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { backend as supabase } from '@/lib/backend';
-import { ADMIN_EMAIL } from '@/lib/supabase';
+import { ADMIN_EMAIL } from '@/lib/admin';
 import { Calendar, Phone, Mail, Package, Search, Filter, Printer, DollarSign, Undo2, FileText, PhoneCall, Star, FlaskConical, Percent, Pencil } from 'lucide-react';
 import LabelPrintDialog from '../components/admin/LabelPrintDialog';
 import PaymentDialog from '../components/admin/PaymentDialog';
