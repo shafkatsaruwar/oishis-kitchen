@@ -22,7 +22,7 @@
           "clientSecret": "${env:GOOGLE_CLIENT_SECRET}"
         }
       },
-      "trustedOrigins": ["oishiadmin://"]
+      "trustedOrigins": ["oishiadmin://auth"]
     }
   }
 }
